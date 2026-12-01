@@ -63,6 +63,32 @@ To grant or revoke production access, add or remove `"devopsprd"` in the user's 
 `locals.tf` and run the Terraform workflow. Note that `readonly` and `securityauditor` still carry
 their own `apps-prd` assignments, so those groups retain view-only access independently of this.
 
+### Client assessment access (`ClientAssessment`)
+
+When a client creates a role in their own AWS account for a binbash assessment, binbash
+engineers reach it through the `ClientAssessment` permission set, assigned only to the
+`clientassessment` group (display name `ClientAssessment`) in `apps-devstg`. The permission set
+grants nothing but `sts:AssumeRole` on `arn:aws:iam::*:role/binbash-*`; what the engineer can do
+in the client account is defined by the client's role.
+
+Ask the client to:
+1. Name the role `binbash-<something>` (e.g. `binbash-readonly-assessment`).
+2. Trust the `apps-devstg` account and restrict it to this permission set:
+   ```json
+   "Principal": { "AWS": "arn:aws:iam::<apps-devstg-account-id>:root" },
+   "Condition": {
+     "ArnLike": {
+       "aws:PrincipalArn": "arn:aws:iam::<apps-devstg-account-id>:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_ClientAssessment_*"
+     }
+   }
+   ```
+
+> **This repository is public.** Never add client names, account IDs or role ARNs here; the
+> `binbash-*` naming convention is what scopes the permission set.
+
+To grant or revoke access, add or remove `"clientassessment"` in the user's `groups` list in
+`locals.tf`. Creating the group needs the two-step apply described above.
+
 ### Kiro subscriptions (Pro — USD 20 / user / month)
 
 Kiro seats are **not** provisionable with OpenTofu. As of 2026-09, subscription assignment is a

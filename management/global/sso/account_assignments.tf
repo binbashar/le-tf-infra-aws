@@ -316,5 +316,19 @@ module "account_assignments" {
       principal_name      = local.groups["datascientists"].name
       account             = var.accounts["workshop-genai-3"].id
     }, */
+
+    # -------------------------------------------------------------------------
+    # ClientAssessment Permissions
+    #
+    # Client trust policies name this account (apps-devstg), so moving the
+    # assignment to another account means every client must update theirs.
+    # -------------------------------------------------------------------------
+    {
+      permission_set_arn  = module.permission_sets.permission_sets["ClientAssessment"].arn
+      permission_set_name = "ClientAssessment"
+      principal_type      = local.principal_type_group
+      principal_name      = local.groups["clientassessment"].name
+      account             = var.accounts.apps-devstg.id
+    },
   ]
 }
