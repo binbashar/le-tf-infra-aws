@@ -181,6 +181,7 @@ locals {
       email      = "juan.delacamara@binbash.com.ar"
       groups = [
         "devops",
+        "clientassessment",
       ]
     }
     "juan.delatorre" = {
@@ -439,6 +440,15 @@ locals {
     quickreader = {
       name        = "QuickReader"
       description = "Members hold an Amazon Quick Reader role (USD 3/user/month)."
+    }
+    #
+    # NOTE Client accounts trust this group's SSO role (AWSReservedSSO_ClientAssessment_*)
+    # instead of DevOps, so only the people working on a client assessment can
+    # reach the client's account, not every DevOps member. Keep it small.
+    #
+    clientassessment = {
+      name        = "ClientAssessment"
+      description = "Provides the ClientAssessment permission set, used to assume roles that clients create for binbash assessments."
     }
   }
 
