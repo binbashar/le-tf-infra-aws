@@ -452,6 +452,24 @@ data "aws_iam_policy_document" "data_scientist" {
       ]
     }
   }
+
+  # Global cross-Region inference profiles (global.*) also evaluate the call
+  # against the Region-agnostic foundation model ARN, with aws:RequestedRegion
+  # set to "unspecified", so the Region condition above cannot match it.
+  # Models served only through a global profile need this statement.
+  statement {
+    sid = "BedrockGlobalCrossRegionInference"
+    actions = [
+      "bedrock:InvokeModel",
+      "bedrock:InvokeModelWithResponseStream",
+    ]
+    resources = ["arn:aws:bedrock:::foundation-model/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = ["unspecified"]
+    }
+  }
 }
 
 data "aws_iam_policy_document" "marketplaceandpartnercentral" {
