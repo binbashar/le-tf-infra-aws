@@ -240,7 +240,15 @@ def test_honeypot_with_content_is_filled():
     assert is_honeypot_filled(valid_payload(referralSource="Acme Corp")) is True
 
 
-from lambda_function import render
+import lambda_function
+from lambda_function import (
+    EXPERIENCE,
+    EXPERIENCE_LABELS,
+    LOGO_CID,
+    SENIORITY,
+    SENIORITY_LABELS,
+    render,
+)
 
 XSS = '<script>alert("x")</script>'
 
@@ -278,8 +286,8 @@ def test_html_body_carries_every_submitted_value():
         "https://www.linkedin.com/in/ada",
         "https://github.com/ada",
         "https://skillsprofile.skillbuilder.aws/user/ada/certification-badges",
-        "6-9",
-        "senior",
+        "6–9 years",
+        "Senior",
         "Platform engineering, please.",
         "Previous AWS Partner",
         "Yes — Acme Cloud",
@@ -323,25 +331,29 @@ def test_a_no_drops_a_stray_partner_name_from_both_bodies():
     assert "Acme Cloud" not in text
 
 
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
 @pytest.mark.parametrize(
     "field", ["name", "email", "country", "linkedin", "github", "awsCerts", "message"]
 )
-def test_script_tags_are_escaped_in_the_html_body(field):
+def test_script_tags_are_escaped_in_the_html_body(field, logo_cid):
     # Every free-text field goes through this test — the closed-set fields (role,
     # experience, seniority, locale) are excluded because validate() constrains
     # them to a fixed set of safe literals before render() ever sees them, so they
     # cannot carry arbitrary markup in the first place. linkedin/github/awsCerts
     # matter here precisely because the URL check (https:// prefix + length cap)
     # does not forbid a payload like https://x.com/"><script>alert(1)</script>.
-    _, html, _ = render(valid_payload(**{field: XSS}))
+    # Both variants: the logo and logo-free bodies are separate sends, and either
+    # can be the one a recruiter opens.
+    _, html, _ = render(valid_payload(**{field: XSS}), logo_cid=logo_cid)
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 
 
-def test_the_partner_name_is_escaped_in_the_html_body():
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
+def test_the_partner_name_is_escaped_in_the_html_body(logo_cid):
     # Not in the parametrize above: the name is only printed after a "yes", so it
     # needs that answer beside it to reach render's output at all.
-    _, html, _ = render(valid_payload(awsPartner="yes", awsPartnerName=XSS))
+    _, html, _ = render(valid_payload(awsPartner="yes", awsPartnerName=XSS), logo_cid=logo_cid)
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 
@@ -357,12 +369,13 @@ def test_the_subject_carries_raw_unescaped_text():
     assert "<script>" in subject
 
 
-def test_quotes_are_escaped_so_an_attribute_cannot_be_broken_out_of():
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
+def test_quotes_are_escaped_so_an_attribute_cannot_be_broken_out_of(logo_cid):
     # The closing quote after "alert(1)" matters: without it, the raw string never
     # contains `onload="alert(1)"` even when nothing is escaped, so the first
     # assertion could never fail. With it, escaping is the only thing standing
     # between this and a literal onload handler landing in the HTML body.
-    _, html, _ = render(valid_payload(name='Ada" onload="alert(1)"'))
+    _, html, _ = render(valid_payload(name='Ada" onload="alert(1)"'), logo_cid=logo_cid)
     assert 'onload="alert(1)"' not in html
     assert "&quot;" in html
 
@@ -406,7 +419,187 @@ def test_crlf_in_a_message_does_not_produce_a_doubled_break():
     assert "<br><br>" not in html
 
 
-import lambda_function
+# --- The branded layout (bb-ai-sales-tools spec 2026-12-11 §5.2) -----------------
+# render() builds two variants from one template: with the logo (an <img> pointing at
+# the inline attachment) and without it (styled text, so a send that cannot carry
+# the attachment never shows a broken-image box).
+
+
+def test_the_logo_variant_points_at_the_inline_attachment():
+    _, html, _ = render(valid_payload(), logo_cid=LOGO_CID)
+    assert f'src="cid:{LOGO_CID}"' in html and 'alt="binbash"' in html
+
+
+def test_the_logo_free_variant_has_no_image_to_break():
+    _, html, _ = render(valid_payload())
+    assert "<img" not in html and "cid:" not in html and ">binbash<" in html
+
+
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
+def test_both_variants_open_with_the_banner_and_close_with_the_footer(logo_cid):
+    _, html, _ = render(valid_payload(), logo_cid=logo_cid)
+    assert "NEW APPLICATION" in html
+    # The first sentence is the old body's wording, kept for any Gmail filter on it.
+    assert (
+        "Application received from binbash.co. Hitting Reply writes straight to the candidate."
+        in html
+    )
+
+
+def test_the_text_body_is_the_same_in_both_variants():
+    assert render(valid_payload())[2] == render(valid_payload(), logo_cid=LOGO_CID)[2]
+
+
+def test_the_headline_names_the_role_and_the_locale():
+    _, html, _ = render(valid_payload(locale="pt"))
+    assert "applied for <b>AWS Cloud Engineer</b> · binbash.co (PT)" in html
+
+
+@pytest.mark.parametrize(
+    "name,initials",
+    [
+        ("Ada Lovelace", "AL"),
+        ("Ada", "A"),
+        ("  ada   lovelace  ", "AL"),
+        ("ángela maría ríos", "ÁM"),
+    ],
+)
+def test_initials(name, initials):
+    assert lambda_function._initials(name) == initials
+
+
+def test_the_reply_button_greets_the_first_name():
+    _, html, _ = render(valid_payload(name="  Ada   Lovelace "))
+    assert ">AL<" in html and "Reply to Ada" in html
+
+
+def test_chips_use_the_forms_own_labels():
+    _, html, _ = render(valid_payload(experience="10+", seniority="lead", country="Uruguay"))
+    for chip in ("10+ years", "Lead / Staff", "Uruguay"):
+        assert chip in html
+
+
+def test_every_closed_set_value_has_a_chip_label():
+    assert set(EXPERIENCE_LABELS) == EXPERIENCE and set(SENIORITY_LABELS) == SENIORITY
+
+
+def test_an_unlabelled_value_still_renders_instead_of_losing_the_application(monkeypatch):
+    # validate() and the label maps are separate lists; a value added to one and not
+    # the other must print raw, not raise a KeyError that turns into a lost send.
+    monkeypatch.delitem(lambda_function.SENIORITY_LABELS, "senior")
+    _, html, _ = render(valid_payload())
+    assert ">senior<" in html
+
+
+def test_the_aws_partner_chip_appears_only_after_a_yes():
+    _, html, _ = render(valid_payload(awsPartner="yes", awsPartnerName="Acme Cloud"))
+    assert "Ex-AWS Partner · Acme Cloud" in html
+    for answer in ({"awsPartner": "no"}, {}):
+        assert "Ex-AWS Partner" not in render(valid_payload(**answer))[1]
+
+
+def test_reply_opens_a_draft_to_the_candidate_with_the_subject_filled_in():
+    _, html, _ = render(valid_payload())
+    assert (
+        'href="mailto:ada@example.com?subject=Your%20application%20to%20binbash'
+        '%20%E2%80%94%20AWS%20Cloud%20Engineer"'
+    ) in html
+
+
+def test_the_reply_subject_encodes_an_ampersand_in_the_role():
+    # A raw & would end the subject at "US " in the recruiter's draft.
+    _, html, _ = render(valid_payload(role="partner-account-manager-namer"))
+    assert "Account%20Manager%20%28US%20%26%20Canada%29" in html
+    assert "applied for <b>Account Manager (US &amp; Canada)</b>" in html
+
+
+def test_mailto_syntax_in_an_email_cannot_add_a_header():
+    # validate() accepts this address (one @, a dot in the domain, no whitespace).
+    # Unencoded, the ? would start a query and pre-fill the recruiter's draft.
+    _, html, _ = render(valid_payload(email="ada@example.com?body=hi"))
+    assert "mailto:ada@example.com?body=" not in html
+    assert "mailto:ada@example.com%3Fbody%3Dhi" in html
+
+
+@pytest.mark.parametrize(
+    "slug,url",
+    [
+        ("dba-engineer", "https://www.binbash.co/people/careers/dba-engineer/"),
+        ("general", "https://www.binbash.co/people/careers/"),
+        ("partner-account-manager", "https://www.binbash.co/people/careers/"),
+    ],
+)
+def test_view_posting_links_to_the_role_page(slug, url):
+    assert f'href="{url}"' in render(valid_payload(role=slug))[1]
+
+
+def test_the_message_comes_before_the_details():
+    _, html, _ = render(valid_payload(message="Platform engineering, please."))
+    assert (
+        html.index("IN THEIR WORDS")
+        < html.index("Platform engineering, please.")
+        < html.index("DETAILS")
+    )
+
+
+def test_an_empty_message_says_so():
+    assert "No message." in render(valid_payload())[1]
+
+
+def test_the_message_block_wraps_long_unbroken_text():
+    # Without it a pasted URL or a run of characters widens the 600px card on a phone.
+    _, html, _ = render(valid_payload(message="x" * 300))
+    assert "word-break:break-word" in html[html.index("IN THEIR WORDS") : html.index("x" * 300)]
+
+
+def test_details_link_the_email_and_every_url():
+    _, html, _ = render(
+        valid_payload(github="https://github.com/ada", awsCerts="https://example.com/certs")
+    )
+    for href in (
+        'href="mailto:ada@example.com"',
+        'href="https://github.com/ada"',
+        'href="https://example.com/certs"',
+        'href="https://www.linkedin.com/in/ada"',
+    ):
+        assert href in html
+
+
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
+@pytest.mark.parametrize("field", ["linkedin", "github", "awsCerts"])
+def test_a_url_cannot_break_out_of_its_href(field, logo_cid):
+    # The URL check only demands an https:// prefix, so a quote later in the value
+    # reaches render(); inside href="..." it is the whole attack.
+    payload = valid_payload(**{field: 'https://x.example/" onmouseover="alert(1)"'})
+    assert 'onmouseover="alert(1)"' not in render(payload, logo_cid=logo_cid)[1]
+
+
+def test_the_text_body_reads_top_to_bottom_like_the_html():
+    _, _, text = render(valid_payload())
+    assert text == (
+        "Ada Lovelace applied for AWS Cloud Engineer · binbash.co (EN)\n"
+        "Senior · 6–9 years · Argentina\n"
+        "\n"
+        "Reply: hit Reply, it goes to ada@example.com\n"
+        "LinkedIn: https://www.linkedin.com/in/ada\n"
+        "Posting: https://www.binbash.co/people/careers/aws-cloud-engineer/\n"
+        "\n"
+        "In their words:\n"
+        "No message.\n"
+        "\n"
+        "Email: ada@example.com\n"
+        "LinkedIn: https://www.linkedin.com/in/ada\n"
+        "GitHub / portfolio: —\n"
+        "AWS certifications: —\n"
+        "Previous AWS Partner: —\n"
+        "\n"
+        "Application received from binbash.co. Hitting Reply writes straight to the candidate."
+    )
+
+
+def test_the_text_summary_names_a_previous_aws_partner():
+    _, _, text = render(valid_payload(awsPartner="yes", awsPartnerName="Acme Cloud"))
+    assert "Senior · 6–9 years · Argentina · Ex-AWS Partner · Acme Cloud" in text.splitlines()
 
 
 @pytest.fixture(autouse=True)
