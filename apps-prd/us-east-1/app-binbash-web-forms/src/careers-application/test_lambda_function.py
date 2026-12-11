@@ -1,6 +1,7 @@
 import base64
 import json
 import logging
+import struct
 
 import pytest
 
@@ -578,3 +579,22 @@ def test_log_level_falls_back_to_info_for_garbage(monkeypatch, value, expected):
 
 def test_logger_is_not_the_root_logger():
     assert lambda_function.LOGGER.name != "root"
+
+
+from lambda_function import LOGO_HEIGHT, LOGO_WIDTH
+
+
+def test_the_committed_logo_is_a_png_at_twice_its_display_size():
+    # The <img> tag declares LOGO_WIDTH x LOGO_HEIGHT; the file is rasterised at 2x so
+    # it stays sharp on a retina screen. A PNG regenerated at any other size would
+    # render blurred or stretched, and nothing else here would notice.
+    logo = lambda_function._load_logo()
+    assert logo[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">II", logo[16:24]) == (2 * LOGO_WIDTH, 2 * LOGO_HEIGHT)
+
+
+def test_a_missing_logo_loads_as_none_and_warns(tmp_path, caplog):
+    # None is what sends the application through the logo-free path instead of
+    # failing it: an unreadable logo must never cost an application.
+    assert lambda_function._load_logo(str(tmp_path / "absent.png")) is None
+    assert [r for r in caplog.records if r.levelno == logging.WARNING]

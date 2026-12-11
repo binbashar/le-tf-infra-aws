@@ -285,6 +285,18 @@ def _aws_partner_value(payload):
     return ""
 
 
+# The logo travels inside the email as an inline (cid:) attachment rather than as a
+# link: Gmail renders no SVG and strips data: URIs, and a hosted image stays blank
+# wherever remote images are blocked. binbash-logo.png is the site's nav wordmark
+# (bb-ai-sales-tools apps/binbash-web/public/images/binbash/binbash-nav-icon.svg)
+# rasterised onto the header's ink at twice LOGO_WIDTH x LOGO_HEIGHT, so it stays
+# sharp on a retina screen. README.md has the command that regenerates it.
+LOGO_CID = "binbash-logo"
+LOGO_WIDTH = 122
+LOGO_HEIGHT = 24
+LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "binbash-logo.png")
+
+
 def render(payload):
     """Build (subject, html_body, text_body) from a validated payload.
 
@@ -370,6 +382,25 @@ def _log_level():
 # LOG_LEVEL=DEBUG would also pull botocore's own request logging into CloudWatch.
 LOGGER = logging.getLogger(__name__)
 LOGGER.setLevel(_log_level())
+
+
+def _load_logo(path=LOGO_PATH):
+    """The logo's bytes, or None when the file cannot be read.
+
+    None is not an error: it sends every application through the logo-free email
+    instead. A missing logo must never cost an application, so this warns and
+    carries on rather than failing the cold start.
+    """
+    try:
+        with open(path, "rb") as logo:
+            return logo.read()
+    except OSError:
+        LOGGER.warning("logo unreadable at %s; sending without it", path)
+        return None
+
+
+# Read once per cold start, after LOGGER exists so the warning above has somewhere to go.
+_LOGO = _load_logo()
 
 _ses = None
 
