@@ -30,15 +30,19 @@ sends one of them, so the logo can never cost an application:
 | plain | the logo could not be read at cold start | SES v1 directly; the cold start logs one warning | `… path=plain` |
 
 Only an SES v1 failure loses an application: the handler then logs `SES send failed` and answers
-500, as it always has. The rich attempt is time-boxed (1 s to connect, 3 s to read, one attempt) so
-it cannot use up the function's 10 s before the fallback runs. A rich send whose response is lost after SES accepted
-the message can produce a duplicate email; a duplicate beats a lost application.
+500, as it always has. The rich send makes one attempt, and its socket waits are capped: 1 s to
+connect and 3 s for each read. A hung SES v2 endpoint therefore gives up after about 4 s, leaving the
+fallback most of the function's 10 s. Those caps are not a wall-clock deadline: a response that
+trickles in keeps resetting the read timer, and the DNS lookup and building the client sit outside
+them. A rich send whose response is lost after SES accepted the message can produce a duplicate
+email; a duplicate beats a lost application.
 
 Which path recent applications took:
 
 ```
+CAREERS_FUNCTION=bb-apps-prd-careers-application   # this layer's careers_application_function_name output
 aws logs filter-log-events \
-  --log-group-name /aws/lambda/<careers_application_function_name> \
+  --log-group-name "/aws/lambda/${CAREERS_FUNCTION}" \
   --filter-pattern '"application sent for role="'
 ```
 
@@ -49,8 +53,9 @@ stay sharp on a retina screen; a test checks the ratio. To regenerate it from a 
 checkout:
 
 ```
+SALES_TOOLS=~/path/to/bb-sales-tools   # your bb-sales-tools checkout
 rsvg-convert -w 244 -h 48 --background-color '#181917' \
-  <bb-sales-tools>/apps/binbash-web/public/images/binbash/binbash-nav-icon.svg \
+  "${SALES_TOOLS}/apps/binbash-web/public/images/binbash/binbash-nav-icon.svg" \
   -o src/careers-application/binbash-logo.png
 ```
 
