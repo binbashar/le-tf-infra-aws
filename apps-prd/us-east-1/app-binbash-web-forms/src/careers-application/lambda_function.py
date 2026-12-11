@@ -79,17 +79,23 @@ def parse_body(event):
 # offers it. The key stays here anyway: a browser holding a cached copy of the old
 # page still posts it, and dropping the key would reject that applicant rather than
 # mail their application. It is the one key with no posting behind it, which is why
-# its display name says so -- the label reaches the email subject, and "Partner
-# Account Manager" alone would not tell the reader which territory to reply about.
+# its display name says so -- the label reaches the email subject, and "Account
+# Manager" alone would not tell the reader which territory to reply about.
+#
+# The territory labels say "Account Manager", not "Partner Account Manager": the site
+# retitled both cards on 2026-09-14 (bb-ai-sales-tools PRD F-CAREERS-18) and the
+# email kept the old title until 2026-12-11. The slugs keep "partner-" on purpose --
+# renaming a slug is a cross-repo change (see careers-form.ts), a label is not.
 ROLES = {
     "presales-solutions-architect": "Presales Solutions Architect",
     "tech-delivery-manager": "Tech Delivery Manager",
     "aws-cloud-engineer": "AWS Cloud Engineer",
     "ai-ml-engineer": "AI/ML Engineer",
     "data-engineer": "Data Engineer",
-    "partner-account-manager-latam": "Partner Account Manager (LATAM)",
-    "partner-account-manager-namer": "Partner Account Manager (US & Canada)",
-    "partner-account-manager": "Partner Account Manager (territory unstated - cached form)",
+    "dba-engineer": "DBA Engineer",
+    "partner-account-manager-latam": "Account Manager (LATAM)",
+    "partner-account-manager-namer": "Account Manager (US & Canada)",
+    "partner-account-manager": "Account Manager (territory unstated - cached form)",
     "general": "General application",
 }
 

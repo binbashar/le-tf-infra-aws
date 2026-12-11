@@ -124,6 +124,7 @@ FORM_SLUGS = [
     "aws-cloud-engineer",
     "ai-ml-engineer",
     "data-engineer",
+    "dba-engineer",
     "partner-account-manager-latam",
     "partner-account-manager-namer",
     "general",
@@ -141,6 +142,16 @@ def test_the_retired_partner_account_manager_slug_still_posts():
     # posts it; rejecting that would lose a real application over a stale tab.
     assert validate(valid_payload(role="partner-account-manager")) == []
     assert "territory unstated" in ROLES["partner-account-manager"]
+
+
+def test_the_territory_roles_carry_the_titles_the_site_shows():
+    # binbash-web retitled both territory cards "Account Manager (...)" on 2026-09-14
+    # (PRD F-CAREERS-18). These labels reach the email the people team reads, so they
+    # must name the opening the candidate actually saw.
+    assert ROLES["partner-account-manager-latam"] == "Account Manager (LATAM)"
+    assert ROLES["partner-account-manager-namer"] == "Account Manager (US & Canada)"
+    assert ROLES["partner-account-manager"] == "Account Manager (territory unstated - cached form)"
+    assert not [label for label in ROLES.values() if "Partner Account Manager" in label]
 
 
 @pytest.mark.parametrize("field", ["linkedin", "github", "awsCerts"])
@@ -241,6 +252,11 @@ def test_subject_names_the_role_and_the_applicant():
 def test_general_applications_say_so_in_the_subject():
     subject, _, _ = render(valid_payload(role="general"))
     assert subject == "[careers] General application — Ada Lovelace"
+
+
+def test_a_dba_application_is_titled_in_the_subject():
+    subject, _, _ = render(valid_payload(role="dba-engineer"))
+    assert subject == "[careers] DBA Engineer — Ada Lovelace"
 
 
 def test_html_body_carries_every_submitted_value():
