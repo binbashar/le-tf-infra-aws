@@ -671,10 +671,12 @@ _sesv2 = None
 # The branded attempt is time-boxed: the function has 10 s in all (lambda.tf), and a
 # hung SES v2 call under botocore's defaults (60 s timeouts, retries) would spend
 # the time the logo-free send needs. One attempt: at most 1 s to connect, 3 s to read.
+# total_max_attempts, not max_attempts: botocore's max_attempts counts RETRIES, so
+# {"max_attempts": 1} is two attempts -- about 9 s against a hung endpoint.
 _SESV2_CONFIG = Config(
     connect_timeout=1,
     read_timeout=3,
-    retries={"mode": "standard", "max_attempts": 1},
+    retries={"mode": "standard", "total_max_attempts": 1},
 )
 
 

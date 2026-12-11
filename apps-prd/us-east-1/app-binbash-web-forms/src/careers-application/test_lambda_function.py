@@ -842,13 +842,19 @@ def test_layer_4_without_a_logo_the_rich_path_is_never_tried(monkeypatch):
     assert plain[0][1] == "<p>plain</p>"
 
 
+import re
+
+
 def test_the_fallback_cannot_trip_the_lost_application_alarm():
     # monitoring.tf pages Slack on either phrase: a lost application. A fallback is an
     # application that WAS delivered, just without the logo, so its log line must
-    # carry neither -- and both must still be in the filter this reads.
+    # carry neither -- and both must still be in the filter. Its `pattern` line is
+    # read, not the whole file: the alarm's description names a phrase too, so a
+    # phrase dropped from the filter would still be found elsewhere in the file.
     monitoring_tf = (Path(lambda_function.__file__).parents[2] / "monitoring.tf").read_text()
+    pattern = re.search(r'^\s*pattern\s*=\s*"(.*)"\s*$', monitoring_tf, re.M).group(1)
     for phrase in ("SES send failed", "unhandled error in lambda_handler"):
-        assert phrase in monitoring_tf and phrase not in FALLBACK_MESSAGE
+        assert phrase in pattern and phrase not in FALLBACK_MESSAGE
 
 
 def test_an_unhandled_exception_logs_the_alarm_phrase(sent, monkeypatch, caplog):
@@ -925,8 +931,51 @@ def test_the_branded_attempt_is_time_boxed(monkeypatch):
     _REAL_CLIENT_V2()
     config = built["config"]
     assert built["name"] == "sesv2"
+    assert config is lambda_function._SESV2_CONFIG
     assert config.connect_timeout + config.read_timeout <= 4
-    assert config.retries["max_attempts"] == 1
+
+
+import os
+
+import boto3
+import botocore.retries.standard
+from botocore.exceptions import ReadTimeoutError
+
+
+def test_the_branded_attempt_is_made_once(monkeypatch):
+    # The time box above holds only for ONE attempt. botocore's retries "max_attempts"
+    # counts retries, not attempts, so {"max_attempts": 1} meant two: about 9 s against
+    # a hung endpoint, leaving the fallback about 1 s of the 10. Reading the config back
+    # cannot see that, so count what a real client does with the module's own config,
+    # offline: each attempt is stopped before it opens a socket.
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", os.devnull)
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", os.devnull)
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    # No backoff sleep between attempts, so a regression fails fast instead of slowly.
+    monkeypatch.setattr(botocore.retries.standard.ExponentialBackoff, "delay_amount", lambda self, context: 0)
+    client = boto3.session.Session().client(
+        "sesv2",
+        region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+        config=lambda_function._SESV2_CONFIG,
+    )
+    attempts = []
+
+    def hang(request, **_):
+        attempts.append(request.url)
+        raise ReadTimeoutError(endpoint_url=request.url)
+
+    client.meta.events.register("before-send.sesv2.SendEmail", hang)
+    with pytest.raises(ReadTimeoutError):
+        client.send_email(
+            FromEmailAddress="careers@binbash.co",
+            Destination={"ToAddresses": ["people@binbash.co"]},
+            Content={"Simple": {"Subject": {"Data": "s"}, "Body": {"Text": {"Data": "t"}}}},
+        )
+    assert len(attempts) == 1
 
 
 @pytest.mark.parametrize(
