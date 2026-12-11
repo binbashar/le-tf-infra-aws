@@ -2,6 +2,7 @@ import base64
 import json
 import logging
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -602,17 +603,39 @@ def test_the_text_summary_names_a_previous_aws_partner():
     assert "Senior · 6–9 years · Argentina · Ex-AWS Partner · Acme Cloud" in text.splitlines()
 
 
+from lambda_function import FALLBACK_MESSAGE, deliver
+
+# The real factory, saved before the autouse guard below replaces it in every test:
+# the time-box test builds it (with boto3.client stubbed) to read its Config.
+_REAL_CLIENT_V2 = lambda_function._client_v2
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.setenv("SES_FROM_EMAIL", "careers@binbash.co")
     monkeypatch.setenv("CAREERS_RECIPIENT", "people@binbash.com.ar")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_ses(monkeypatch):
+    """No test reaches SES, whichever path it exercises. A test that needs a client
+    patches _client or _client_v2 itself, which overrides this for that test."""
+
+    def refuse():
+        raise AssertionError("a test reached a real SES client")
+
+    monkeypatch.setattr(lambda_function, "_client", refuse)
+    monkeypatch.setattr(lambda_function, "_client_v2", refuse)
+
+
 @pytest.fixture
 def sent(monkeypatch):
-    """Capture send() calls instead of reaching SES."""
+    """Capture deliver() calls instead of reaching SES. The handler calls deliver()
+    with keyword arguments, so each entry is one call's kwargs."""
     calls = []
-    monkeypatch.setattr(lambda_function, "send", lambda *args: calls.append(args))
+    monkeypatch.setattr(
+        lambda_function, "deliver", lambda **kwargs: calls.append(kwargs) or "rich"
+    )
     return calls
 
 
@@ -635,8 +658,7 @@ def test_a_valid_application_returns_200_and_sends(sent):
 
 def test_reply_to_is_the_applicant(sent):
     invoke(valid_payload(email="ada@example.com"))
-    _, _, _, reply_to = sent[0]
-    assert reply_to == "ada@example.com"
+    assert sent[0]["reply_to"] == "ada@example.com"
 
 
 def test_send_calls_ses_with_the_right_kwargs(monkeypatch):
@@ -721,10 +743,10 @@ def test_malformed_json_returns_400(sent):
 
 
 def test_an_ses_failure_returns_500_with_no_internals_in_the_body(monkeypatch):
-    def explode(*_args):
+    def explode(**_kwargs):
         raise RuntimeError("AccessDenied: ses:SendEmail on arn:aws:ses:...")
 
-    monkeypatch.setattr(lambda_function, "send", explode)
+    monkeypatch.setattr(lambda_function, "deliver", explode)
     response = invoke(valid_payload())
     assert response["statusCode"] == 500
     assert body_of(response) == {"ok": False, "error": "server"}
@@ -748,6 +770,163 @@ def test_an_unhandled_exception_still_returns_the_500_contract(sent, monkeypatch
     assert response["statusCode"] == 500
     assert body_of(response) == {"ok": False, "error": "server"}
     assert sent == []
+
+
+# --- The two send paths (bb-ai-sales-tools spec 2026-12-11 §5.2) ------------------
+# A layered defence, so each layer is tested on its own: a test that only asserts
+# "an email was sent" passes no matter which layer sent it.
+
+DELIVERY = dict(
+    subject="[careers] DBA Engineer — Ada Lovelace",
+    rich_html='<img src="cid:binbash-logo">',
+    plain_html="<p>plain</p>",
+    text_body="text",
+    reply_to="ada@example.com",
+    logo=b"PNG",
+)
+
+
+def _record(monkeypatch, name):
+    calls = []
+    monkeypatch.setattr(lambda_function, name, lambda *args: calls.append(args))
+    return calls
+
+
+def _explode(monkeypatch, name):
+    def boom(*_args):
+        raise RuntimeError("ParamValidationError: Unknown parameter Attachments")
+
+    monkeypatch.setattr(lambda_function, name, boom)
+
+
+def test_layer_1_the_rich_path_alone_sends_when_it_works(monkeypatch):
+    rich, plain = _record(monkeypatch, "send_rich"), _record(monkeypatch, "send")
+    assert deliver(**DELIVERY) == "rich"
+    assert plain == []
+    assert rich == [
+        (
+            "[careers] DBA Engineer — Ada Lovelace",
+            '<img src="cid:binbash-logo">',
+            "text",
+            "ada@example.com",
+            b"PNG",
+        )
+    ]
+
+
+def test_layer_2_a_rich_failure_sends_the_logo_free_html(monkeypatch, caplog):
+    _explode(monkeypatch, "send_rich")
+    plain = _record(monkeypatch, "send")
+    assert deliver(**DELIVERY) == "plain"
+    assert plain == [
+        ("[careers] DBA Engineer — Ada Lovelace", "<p>plain</p>", "text", "ada@example.com")
+    ]
+    fallback = [r for r in caplog.records if r.getMessage() == FALLBACK_MESSAGE]
+    assert fallback and fallback[0].exc_info
+
+
+def test_layer_3_both_paths_failing_answers_500_with_the_alarm_phrase(monkeypatch, caplog):
+    _explode(monkeypatch, "send_rich")
+    _explode(monkeypatch, "send")
+    assert invoke(valid_payload())["statusCode"] == 500
+    assert "SES send failed" in [r.getMessage() for r in caplog.records]
+
+
+def test_layer_4_without_a_logo_the_rich_path_is_never_tried(monkeypatch):
+    # Recorded, not exploded: an exploding send_rich would fall back to send() and
+    # return "plain" anyway, so the test could not tell "never tried" from "tried
+    # and failed".
+    rich, plain = _record(monkeypatch, "send_rich"), _record(monkeypatch, "send")
+    assert deliver(**{**DELIVERY, "logo": None}) == "plain"
+    assert rich == []
+    assert plain[0][1] == "<p>plain</p>"
+
+
+def test_the_fallback_cannot_trip_the_lost_application_alarm():
+    # monitoring.tf pages Slack on either phrase: a lost application. A fallback is an
+    # application that WAS delivered, just without the logo, so its log line must
+    # carry neither -- and both must still be in the filter this reads.
+    monitoring_tf = (Path(lambda_function.__file__).parents[2] / "monitoring.tf").read_text()
+    for phrase in ("SES send failed", "unhandled error in lambda_handler"):
+        assert phrase in monitoring_tf and phrase not in FALLBACK_MESSAGE
+
+
+def test_an_unhandled_exception_logs_the_alarm_phrase(sent, monkeypatch, caplog):
+    monkeypatch.setattr(lambda_function, "validate", lambda _p: 1 / 0)
+    invoke(valid_payload())
+    assert "unhandled error in lambda_handler" in [r.getMessage() for r in caplog.records]
+
+
+def test_the_handler_offers_both_variants_and_the_logo(sent):
+    invoke(valid_payload())
+    call = sent[0]
+    assert f"cid:{LOGO_CID}" in call["rich_html"] and "cid:" not in call["plain_html"]
+    assert call["logo"] is lambda_function._LOGO
+
+
+def test_a_sent_application_logs_which_email_went_out(sent, caplog):
+    # The post-apply production check greps this line for path=rich or path=plain.
+    caplog.set_level(logging.INFO)
+    invoke(valid_payload())
+    assert "application sent for role=aws-cloud-engineer path=rich" in [
+        r.getMessage() for r in caplog.records
+    ]
+
+
+def test_send_rich_calls_sesv2_with_simple_content_and_an_inline_logo(monkeypatch):
+    # The same reason test_send_calls_ses_with_the_right_kwargs exists: every other
+    # test replaces send_rich() whole, so its body would otherwise never run.
+    calls = []
+
+    class FakeSesV2:
+        def send_email(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(lambda_function, "_client_v2", lambda: FakeSesV2())
+    lambda_function.send_rich("Subject line", "<p>html</p>", "text", "ada@example.com", b"PNG")
+    assert calls == [
+        {
+            "FromEmailAddress": "careers@binbash.co",
+            "Destination": {"ToAddresses": ["people@binbash.com.ar"]},
+            "ReplyToAddresses": ["ada@example.com"],
+            "Content": {
+                "Simple": {
+                    "Subject": {"Data": "Subject line", "Charset": "UTF-8"},
+                    "Body": {
+                        "Html": {"Data": "<p>html</p>", "Charset": "UTF-8"},
+                        "Text": {"Data": "text", "Charset": "UTF-8"},
+                    },
+                    "Attachments": [
+                        {
+                            "FileName": "binbash-logo.png",
+                            "ContentType": "image/png",
+                            "ContentDisposition": "INLINE",
+                            "ContentId": LOGO_CID,
+                            "ContentTransferEncoding": "BASE64",
+                            "RawContent": b"PNG",
+                        }
+                    ],
+                }
+            },
+        }
+    ]
+
+
+def test_the_branded_attempt_is_time_boxed(monkeypatch):
+    # The function has 10 s in all (lambda.tf). A hung SES v2 call under botocore's
+    # defaults (60 s timeouts, retries) would spend the time the fallback needs.
+    built = {}
+    monkeypatch.setattr(
+        lambda_function.boto3,
+        "client",
+        lambda name, **kw: built.update(name=name, **kw) or object(),
+    )
+    monkeypatch.setattr(lambda_function, "_sesv2", None)
+    _REAL_CLIENT_V2()
+    config = built["config"]
+    assert built["name"] == "sesv2"
+    assert config.connect_timeout + config.read_timeout <= 4
+    assert config.retries["max_attempts"] == 1
 
 
 @pytest.mark.parametrize(

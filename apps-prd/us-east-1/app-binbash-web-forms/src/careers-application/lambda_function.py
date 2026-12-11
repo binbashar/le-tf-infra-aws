@@ -4,9 +4,11 @@ Receives the JSON the binbash.co careers form posts, validates it, and emails it
 to the hiring inbox through SES. Contract:
 bb-sales-tools/docs/superpowers/specs/2026-09-08-careers-application-form-design.md §4
 
-Four functions, deliberately: parse_body, validate and render are pure — no boto3,
-no environment — so the whole validation and escaping surface is testable with no
-AWS credentials. send() is the only part that touches AWS.
+parse_body, validate and render are pure — no boto3, no environment — so the whole
+validation and escaping surface is testable with no AWS credentials. send,
+send_rich and deliver are the only parts that touch AWS: deliver tries the branded
+email through SES v2 (send_rich) and falls back to the logo-free one through SES v1
+(send), so the logo can never cost an application.
 """
 
 import base64
@@ -17,6 +19,7 @@ import os
 from urllib.parse import quote
 
 import boto3
+from botocore.config import Config
 
 MAX_BODY_BYTES = 32 * 1024
 
@@ -655,7 +658,24 @@ def _load_logo(path=LOGO_PATH):
 # Read once per cold start, after LOGGER exists so the warning above has somewhere to go.
 _LOGO = _load_logo()
 
+# What deliver() logs when the branded email fails and the logo-free one goes out
+# instead. It must contain neither phrase monitoring.tf's lost-application alarm
+# matches ("SES send failed", "unhandled error in lambda_handler"): a fallback is an
+# application that WAS delivered, and must not page anyone. A test reads
+# monitoring.tf to hold the two files together.
+FALLBACK_MESSAGE = "branded email failed; falling back to the logo-free email"
+
 _ses = None
+_sesv2 = None
+
+# The branded attempt is time-boxed: the function has 10 s in all (lambda.tf), and a
+# hung SES v2 call under botocore's defaults (60 s timeouts, retries) would spend
+# the time the logo-free send needs. One attempt: at most 1 s to connect, 3 s to read.
+_SESV2_CONFIG = Config(
+    connect_timeout=1,
+    read_timeout=3,
+    retries={"mode": "standard", "max_attempts": 1},
+)
 
 
 def _client():
@@ -689,6 +709,68 @@ def _response(status, payload):
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps(payload),
     }
+
+
+
+def _client_v2():
+    """The SES v2 client for the branded email, built lazily like _client()."""
+    global _sesv2
+    if _sesv2 is None:
+        _sesv2 = boto3.client("sesv2", config=_SESV2_CONFIG)
+    return _sesv2
+
+
+def send_rich(subject, html_body, text_body, reply_to, logo):
+    """One SES v2 SendEmail with the logo attached inline under LOGO_CID, the
+    Content-ID that render(payload, logo_cid=LOGO_CID) points its <img> at.
+    Raises whatever boto3 raises; deliver() decides what that means."""
+    _client_v2().send_email(
+        FromEmailAddress=os.environ["SES_FROM_EMAIL"],
+        Destination={"ToAddresses": [os.environ["CAREERS_RECIPIENT"]]},
+        ReplyToAddresses=[reply_to],
+        Content={
+            "Simple": {
+                "Subject": {"Data": subject, "Charset": "UTF-8"},
+                "Body": {
+                    "Html": {"Data": html_body, "Charset": "UTF-8"},
+                    "Text": {"Data": text_body, "Charset": "UTF-8"},
+                },
+                "Attachments": [
+                    {
+                        "FileName": "binbash-logo.png",
+                        "ContentType": "image/png",
+                        "ContentDisposition": "INLINE",
+                        "ContentId": LOGO_CID,
+                        "ContentTransferEncoding": "BASE64",
+                        "RawContent": logo,
+                    }
+                ],
+            }
+        },
+    )
+
+
+def deliver(*, subject, rich_html, plain_html, text_body, reply_to, logo):
+    """Send one application email and return which one went out: "rich" or "plain".
+
+    A layered defence, so the logo can never cost an application. With the logo
+    loaded, the branded email goes through SES v2 (send_rich). If that raises, for
+    any reason -- an IAM denial, a runtime SDK that does not know Attachments, a
+    throttle, the time box above -- the failure is logged under FALLBACK_MESSAGE and
+    the logo-free email goes through SES v1 exactly as before (send). With no logo,
+    straight to SES v1. Only an SES v1 failure raises; the handler answers 500.
+
+    A v2 failure after SES accepted the message (a lost response) can send a
+    duplicate. A duplicate beats a lost application.
+    """
+    if logo:
+        try:
+            send_rich(subject, rich_html, text_body, reply_to, logo)
+            return "rich"
+        except Exception:
+            LOGGER.exception(FALLBACK_MESSAGE)
+    send(subject, plain_html, text_body, reply_to)
+    return "plain"
 
 
 def lambda_handler(event, _context):
@@ -726,17 +808,26 @@ def lambda_handler(event, _context):
             LOGGER.info("validation failed for fields: %s", ",".join(failed))
             return _response(400, {"ok": False, "error": "validation", "fields": failed})
 
-        subject, html_body, text_body = render(payload)
+        subject, rich_html, text_body = render(payload, logo_cid=LOGO_CID)
+        _, plain_html, _ = render(payload)
 
         try:
-            send(subject, html_body, text_body, _text(payload, "email"))
+            path = deliver(
+                subject=subject,
+                rich_html=rich_html,
+                plain_html=plain_html,
+                text_body=text_body,
+                reply_to=_text(payload, "email"),
+                logo=_LOGO,
+            )
         except Exception:
             # exception() logs the traceback to CloudWatch; the body says nothing, so
-            # an IAM or SES error never reaches a browser.
+            # an IAM or SES error never reaches a browser. Keep the message exactly:
+            # monitoring.tf's lost-application alarm matches it.
             LOGGER.exception("SES send failed")
             return _response(500, {"ok": False, "error": "server"})
 
-        LOGGER.info("application sent for role=%s", payload["role"])
+        LOGGER.info("application sent for role=%s path=%s", payload["role"], path)
         return _response(200, {"ok": True})
     except Exception:
         LOGGER.exception("unhandled error in lambda_handler")
