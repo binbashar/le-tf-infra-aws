@@ -1,6 +1,8 @@
 import base64
 import json
 import logging
+import struct
+from pathlib import Path
 
 import pytest
 
@@ -124,6 +126,7 @@ FORM_SLUGS = [
     "aws-cloud-engineer",
     "ai-ml-engineer",
     "data-engineer",
+    "dba-engineer",
     "partner-account-manager-latam",
     "partner-account-manager-namer",
     "general",
@@ -141,6 +144,16 @@ def test_the_retired_partner_account_manager_slug_still_posts():
     # posts it; rejecting that would lose a real application over a stale tab.
     assert validate(valid_payload(role="partner-account-manager")) == []
     assert "territory unstated" in ROLES["partner-account-manager"]
+
+
+def test_the_territory_roles_carry_the_titles_the_site_shows():
+    # binbash-web retitled both territory cards "Account Manager (...)" on 2026-09-14
+    # (PRD F-CAREERS-18). These labels reach the email the people team reads, so they
+    # must name the opening the candidate actually saw.
+    assert ROLES["partner-account-manager-latam"] == "Account Manager (LATAM)"
+    assert ROLES["partner-account-manager-namer"] == "Account Manager (US & Canada)"
+    assert ROLES["partner-account-manager"] == "Account Manager (territory unstated - cached form)"
+    assert not [label for label in ROLES.values() if "Partner Account Manager" in label]
 
 
 @pytest.mark.parametrize("field", ["linkedin", "github", "awsCerts"])
@@ -228,7 +241,15 @@ def test_honeypot_with_content_is_filled():
     assert is_honeypot_filled(valid_payload(referralSource="Acme Corp")) is True
 
 
-from lambda_function import render
+import lambda_function
+from lambda_function import (
+    EXPERIENCE,
+    EXPERIENCE_LABELS,
+    LOGO_CID,
+    SENIORITY,
+    SENIORITY_LABELS,
+    render,
+)
 
 XSS = '<script>alert("x")</script>'
 
@@ -241,6 +262,11 @@ def test_subject_names_the_role_and_the_applicant():
 def test_general_applications_say_so_in_the_subject():
     subject, _, _ = render(valid_payload(role="general"))
     assert subject == "[careers] General application — Ada Lovelace"
+
+
+def test_a_dba_application_is_titled_in_the_subject():
+    subject, _, _ = render(valid_payload(role="dba-engineer"))
+    assert subject == "[careers] DBA Engineer — Ada Lovelace"
 
 
 def test_html_body_carries_every_submitted_value():
@@ -261,8 +287,8 @@ def test_html_body_carries_every_submitted_value():
         "https://www.linkedin.com/in/ada",
         "https://github.com/ada",
         "https://skillsprofile.skillbuilder.aws/user/ada/certification-badges",
-        "6-9",
-        "senior",
+        "6–9 years",
+        "Senior",
         "Platform engineering, please.",
         "Previous AWS Partner",
         "Yes — Acme Cloud",
@@ -306,25 +332,29 @@ def test_a_no_drops_a_stray_partner_name_from_both_bodies():
     assert "Acme Cloud" not in text
 
 
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
 @pytest.mark.parametrize(
     "field", ["name", "email", "country", "linkedin", "github", "awsCerts", "message"]
 )
-def test_script_tags_are_escaped_in_the_html_body(field):
+def test_script_tags_are_escaped_in_the_html_body(field, logo_cid):
     # Every free-text field goes through this test — the closed-set fields (role,
     # experience, seniority, locale) are excluded because validate() constrains
     # them to a fixed set of safe literals before render() ever sees them, so they
     # cannot carry arbitrary markup in the first place. linkedin/github/awsCerts
     # matter here precisely because the URL check (https:// prefix + length cap)
     # does not forbid a payload like https://x.com/"><script>alert(1)</script>.
-    _, html, _ = render(valid_payload(**{field: XSS}))
+    # Both variants: the logo and logo-free bodies are separate sends, and either
+    # can be the one a recruiter opens.
+    _, html, _ = render(valid_payload(**{field: XSS}), logo_cid=logo_cid)
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 
 
-def test_the_partner_name_is_escaped_in_the_html_body():
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
+def test_the_partner_name_is_escaped_in_the_html_body(logo_cid):
     # Not in the parametrize above: the name is only printed after a "yes", so it
     # needs that answer beside it to reach render's output at all.
-    _, html, _ = render(valid_payload(awsPartner="yes", awsPartnerName=XSS))
+    _, html, _ = render(valid_payload(awsPartner="yes", awsPartnerName=XSS), logo_cid=logo_cid)
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 
@@ -340,12 +370,13 @@ def test_the_subject_carries_raw_unescaped_text():
     assert "<script>" in subject
 
 
-def test_quotes_are_escaped_so_an_attribute_cannot_be_broken_out_of():
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
+def test_quotes_are_escaped_so_an_attribute_cannot_be_broken_out_of(logo_cid):
     # The closing quote after "alert(1)" matters: without it, the raw string never
     # contains `onload="alert(1)"` even when nothing is escaped, so the first
     # assertion could never fail. With it, escaping is the only thing standing
     # between this and a literal onload handler landing in the HTML body.
-    _, html, _ = render(valid_payload(name='Ada" onload="alert(1)"'))
+    _, html, _ = render(valid_payload(name='Ada" onload="alert(1)"'), logo_cid=logo_cid)
     assert 'onload="alert(1)"' not in html
     assert "&quot;" in html
 
@@ -389,7 +420,194 @@ def test_crlf_in_a_message_does_not_produce_a_doubled_break():
     assert "<br><br>" not in html
 
 
-import lambda_function
+# --- The branded layout (bb-ai-sales-tools spec 2026-12-11 §5.2) -----------------
+# render() builds two variants from one template: with the logo (an <img> pointing at
+# the inline attachment) and without it (styled text, so a send that cannot carry
+# the attachment never shows a broken-image box).
+
+
+def test_the_logo_variant_points_at_the_inline_attachment():
+    _, html, _ = render(valid_payload(), logo_cid=LOGO_CID)
+    assert f'src="cid:{LOGO_CID}"' in html and 'alt="binbash"' in html
+
+
+def test_the_logo_free_variant_has_no_image_to_break():
+    _, html, _ = render(valid_payload())
+    assert "<img" not in html and "cid:" not in html and ">binbash<" in html
+
+
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
+def test_both_variants_open_with_the_banner_and_close_with_the_footer(logo_cid):
+    _, html, _ = render(valid_payload(), logo_cid=logo_cid)
+    assert "NEW APPLICATION" in html
+    # The first sentence is the old body's wording, kept for any Gmail filter on it.
+    assert (
+        "Application received from binbash.co. Hitting Reply writes straight to the candidate."
+        in html
+    )
+
+
+def test_the_text_body_is_the_same_in_both_variants():
+    assert render(valid_payload())[2] == render(valid_payload(), logo_cid=LOGO_CID)[2]
+
+
+def test_the_headline_names_the_role_and_the_locale():
+    _, html, _ = render(valid_payload(locale="pt"))
+    assert "applied for <b>AWS Cloud Engineer</b> · binbash.co (PT)" in html
+
+
+@pytest.mark.parametrize(
+    "name,initials",
+    [
+        ("Ada Lovelace", "AL"),
+        ("Ada", "A"),
+        ("  ada   lovelace  ", "AL"),
+        ("ángela maría ríos", "ÁM"),
+    ],
+)
+def test_initials(name, initials):
+    assert lambda_function._initials(name) == initials
+
+
+def test_the_reply_button_greets_the_first_name():
+    _, html, _ = render(valid_payload(name="  Ada   Lovelace "))
+    assert ">AL<" in html and "Reply to Ada" in html
+
+
+def test_chips_use_the_forms_own_labels():
+    _, html, _ = render(valid_payload(experience="10+", seniority="lead", country="Uruguay"))
+    for chip in ("10+ years", "Lead / Staff", "Uruguay"):
+        assert chip in html
+
+
+def test_every_closed_set_value_has_a_chip_label():
+    assert set(EXPERIENCE_LABELS) == EXPERIENCE and set(SENIORITY_LABELS) == SENIORITY
+
+
+def test_an_unlabelled_value_still_renders_instead_of_losing_the_application(monkeypatch):
+    # validate() and the label maps are separate lists; a value added to one and not
+    # the other must print raw, not raise a KeyError that turns into a lost send.
+    monkeypatch.delitem(lambda_function.SENIORITY_LABELS, "senior")
+    _, html, _ = render(valid_payload())
+    assert ">senior<" in html
+
+
+def test_the_aws_partner_chip_appears_only_after_a_yes():
+    _, html, _ = render(valid_payload(awsPartner="yes", awsPartnerName="Acme Cloud"))
+    assert "Ex-AWS Partner · Acme Cloud" in html
+    for answer in ({"awsPartner": "no"}, {}):
+        assert "Ex-AWS Partner" not in render(valid_payload(**answer))[1]
+
+
+def test_reply_opens_a_draft_to_the_candidate_with_the_subject_filled_in():
+    _, html, _ = render(valid_payload())
+    assert (
+        'href="mailto:ada@example.com?subject=Your%20application%20to%20binbash'
+        '%20%E2%80%94%20AWS%20Cloud%20Engineer"'
+    ) in html
+
+
+def test_the_reply_subject_encodes_an_ampersand_in_the_role():
+    # A raw & would end the subject at "US " in the recruiter's draft.
+    _, html, _ = render(valid_payload(role="partner-account-manager-namer"))
+    assert "Account%20Manager%20%28US%20%26%20Canada%29" in html
+    assert "applied for <b>Account Manager (US &amp; Canada)</b>" in html
+
+
+def test_mailto_syntax_in_an_email_cannot_add_a_header():
+    # validate() accepts this address (one @, a dot in the domain, no whitespace).
+    # Unencoded, the ? would start a query and pre-fill the recruiter's draft.
+    _, html, _ = render(valid_payload(email="ada@example.com?body=hi"))
+    assert "mailto:ada@example.com?body=" not in html
+    assert "mailto:ada@example.com%3Fbody%3Dhi" in html
+
+
+@pytest.mark.parametrize(
+    "slug,url",
+    [
+        ("dba-engineer", "https://www.binbash.co/people/careers/dba-engineer/"),
+        ("general", "https://www.binbash.co/people/careers/"),
+        ("partner-account-manager", "https://www.binbash.co/people/careers/"),
+    ],
+)
+def test_view_posting_links_to_the_role_page(slug, url):
+    assert f'href="{url}"' in render(valid_payload(role=slug))[1]
+
+
+def test_the_message_comes_before_the_details():
+    _, html, _ = render(valid_payload(message="Platform engineering, please."))
+    assert (
+        html.index("IN THEIR WORDS")
+        < html.index("Platform engineering, please.")
+        < html.index("DETAILS")
+    )
+
+
+def test_an_empty_message_says_so():
+    assert "No message." in render(valid_payload())[1]
+
+
+def test_the_message_block_wraps_long_unbroken_text():
+    # Without it a pasted URL or a run of characters widens the 600px card on a phone.
+    _, html, _ = render(valid_payload(message="x" * 300))
+    assert "word-break:break-word" in html[html.index("IN THEIR WORDS") : html.index("x" * 300)]
+
+
+def test_details_link_the_email_and_every_url():
+    _, html, _ = render(
+        valid_payload(github="https://github.com/ada", awsCerts="https://example.com/certs")
+    )
+    for href in (
+        'href="mailto:ada@example.com"',
+        'href="https://github.com/ada"',
+        'href="https://example.com/certs"',
+        'href="https://www.linkedin.com/in/ada"',
+    ):
+        assert href in html
+
+
+@pytest.mark.parametrize("logo_cid", [None, LOGO_CID])
+@pytest.mark.parametrize("field", ["linkedin", "github", "awsCerts"])
+def test_a_url_cannot_break_out_of_its_href(field, logo_cid):
+    # The URL check only demands an https:// prefix, so a quote later in the value
+    # reaches render(); inside href="..." it is the whole attack.
+    payload = valid_payload(**{field: 'https://x.example/" onmouseover="alert(1)"'})
+    assert 'onmouseover="alert(1)"' not in render(payload, logo_cid=logo_cid)[1]
+
+
+def test_the_text_body_reads_top_to_bottom_like_the_html():
+    _, _, text = render(valid_payload())
+    assert text == (
+        "Ada Lovelace applied for AWS Cloud Engineer · binbash.co (EN)\n"
+        "Senior · 6–9 years · Argentina\n"
+        "\n"
+        "Reply: hit Reply, it goes to ada@example.com\n"
+        "LinkedIn: https://www.linkedin.com/in/ada\n"
+        "Posting: https://www.binbash.co/people/careers/aws-cloud-engineer/\n"
+        "\n"
+        "In their words:\n"
+        "No message.\n"
+        "\n"
+        "Email: ada@example.com\n"
+        "LinkedIn: https://www.linkedin.com/in/ada\n"
+        "GitHub / portfolio: —\n"
+        "AWS certifications: —\n"
+        "Previous AWS Partner: —\n"
+        "\n"
+        "Application received from binbash.co. Hitting Reply writes straight to the candidate."
+    )
+
+
+def test_the_text_summary_names_a_previous_aws_partner():
+    _, _, text = render(valid_payload(awsPartner="yes", awsPartnerName="Acme Cloud"))
+    assert "Senior · 6–9 years · Argentina · Ex-AWS Partner · Acme Cloud" in text.splitlines()
+
+
+from lambda_function import FALLBACK_MESSAGE, deliver
+
+# The real factory, saved before the autouse guard below replaces it in every test:
+# the time-box test builds it (with boto3.client stubbed) to read its Config.
+_REAL_CLIENT_V2 = lambda_function._client_v2
 
 
 @pytest.fixture(autouse=True)
@@ -398,11 +616,26 @@ def _env(monkeypatch):
     monkeypatch.setenv("CAREERS_RECIPIENT", "people@binbash.com.ar")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_ses(monkeypatch):
+    """No test reaches SES, whichever path it exercises. A test that needs a client
+    patches _client or _client_v2 itself, which overrides this for that test."""
+
+    def refuse():
+        raise AssertionError("a test reached a real SES client")
+
+    monkeypatch.setattr(lambda_function, "_client", refuse)
+    monkeypatch.setattr(lambda_function, "_client_v2", refuse)
+
+
 @pytest.fixture
 def sent(monkeypatch):
-    """Capture send() calls instead of reaching SES."""
+    """Capture deliver() calls instead of reaching SES. The handler calls deliver()
+    with keyword arguments, so each entry is one call's kwargs."""
     calls = []
-    monkeypatch.setattr(lambda_function, "send", lambda *args: calls.append(args))
+    monkeypatch.setattr(
+        lambda_function, "deliver", lambda **kwargs: calls.append(kwargs) or "rich"
+    )
     return calls
 
 
@@ -425,8 +658,7 @@ def test_a_valid_application_returns_200_and_sends(sent):
 
 def test_reply_to_is_the_applicant(sent):
     invoke(valid_payload(email="ada@example.com"))
-    _, _, _, reply_to = sent[0]
-    assert reply_to == "ada@example.com"
+    assert sent[0]["reply_to"] == "ada@example.com"
 
 
 def test_send_calls_ses_with_the_right_kwargs(monkeypatch):
@@ -511,10 +743,10 @@ def test_malformed_json_returns_400(sent):
 
 
 def test_an_ses_failure_returns_500_with_no_internals_in_the_body(monkeypatch):
-    def explode(*_args):
+    def explode(**_kwargs):
         raise RuntimeError("AccessDenied: ses:SendEmail on arn:aws:ses:...")
 
-    monkeypatch.setattr(lambda_function, "send", explode)
+    monkeypatch.setattr(lambda_function, "deliver", explode)
     response = invoke(valid_payload())
     assert response["statusCode"] == 500
     assert body_of(response) == {"ok": False, "error": "server"}
@@ -540,6 +772,212 @@ def test_an_unhandled_exception_still_returns_the_500_contract(sent, monkeypatch
     assert sent == []
 
 
+# --- The two send paths (bb-ai-sales-tools spec 2026-12-11 §5.2) ------------------
+# A layered defence, so each layer is tested on its own: a test that only asserts
+# "an email was sent" passes no matter which layer sent it.
+
+DELIVERY = dict(
+    subject="[careers] DBA Engineer — Ada Lovelace",
+    rich_html='<img src="cid:binbash-logo">',
+    plain_html="<p>plain</p>",
+    text_body="text",
+    reply_to="ada@example.com",
+    logo=b"PNG",
+)
+
+
+def _record(monkeypatch, name):
+    calls = []
+    monkeypatch.setattr(lambda_function, name, lambda *args: calls.append(args))
+    return calls
+
+
+def _explode(monkeypatch, name):
+    def boom(*_args):
+        raise RuntimeError("ParamValidationError: Unknown parameter Attachments")
+
+    monkeypatch.setattr(lambda_function, name, boom)
+
+
+def test_layer_1_the_rich_path_alone_sends_when_it_works(monkeypatch):
+    rich, plain = _record(monkeypatch, "send_rich"), _record(monkeypatch, "send")
+    assert deliver(**DELIVERY) == "rich"
+    assert plain == []
+    assert rich == [
+        (
+            "[careers] DBA Engineer — Ada Lovelace",
+            '<img src="cid:binbash-logo">',
+            "text",
+            "ada@example.com",
+            b"PNG",
+        )
+    ]
+
+
+def test_layer_2_a_rich_failure_sends_the_logo_free_html(monkeypatch, caplog):
+    _explode(monkeypatch, "send_rich")
+    plain = _record(monkeypatch, "send")
+    assert deliver(**DELIVERY) == "plain"
+    assert plain == [
+        ("[careers] DBA Engineer — Ada Lovelace", "<p>plain</p>", "text", "ada@example.com")
+    ]
+    fallback = [r for r in caplog.records if r.getMessage() == FALLBACK_MESSAGE]
+    assert fallback and fallback[0].exc_info
+
+
+def test_layer_3_both_paths_failing_answers_500_with_the_alarm_phrase(monkeypatch, caplog):
+    _explode(monkeypatch, "send_rich")
+    _explode(monkeypatch, "send")
+    assert invoke(valid_payload())["statusCode"] == 500
+    assert "SES send failed" in [r.getMessage() for r in caplog.records]
+
+
+def test_layer_4_without_a_logo_the_rich_path_is_never_tried(monkeypatch):
+    # Recorded, not exploded: an exploding send_rich would fall back to send() and
+    # return "plain" anyway, so the test could not tell "never tried" from "tried
+    # and failed".
+    rich, plain = _record(monkeypatch, "send_rich"), _record(monkeypatch, "send")
+    assert deliver(**{**DELIVERY, "logo": None}) == "plain"
+    assert rich == []
+    assert plain[0][1] == "<p>plain</p>"
+
+
+import re
+
+
+def test_the_fallback_cannot_trip_the_lost_application_alarm():
+    # monitoring.tf pages Slack on either phrase: a lost application. A fallback is an
+    # application that WAS delivered, just without the logo, so its log line must
+    # carry neither -- and both must still be in the filter. Its `pattern` line is
+    # read, not the whole file: the alarm's description names a phrase too, so a
+    # phrase dropped from the filter would still be found elsewhere in the file.
+    monitoring_tf = (Path(lambda_function.__file__).parents[2] / "monitoring.tf").read_text()
+    pattern = re.search(r'^\s*pattern\s*=\s*"(.*)"\s*$', monitoring_tf, re.M).group(1)
+    for phrase in ("SES send failed", "unhandled error in lambda_handler"):
+        assert phrase in pattern and phrase not in FALLBACK_MESSAGE
+
+
+def test_an_unhandled_exception_logs_the_alarm_phrase(sent, monkeypatch, caplog):
+    monkeypatch.setattr(lambda_function, "validate", lambda _p: 1 / 0)
+    invoke(valid_payload())
+    assert "unhandled error in lambda_handler" in [r.getMessage() for r in caplog.records]
+
+
+def test_the_handler_offers_both_variants_and_the_logo(sent):
+    invoke(valid_payload())
+    call = sent[0]
+    assert f"cid:{LOGO_CID}" in call["rich_html"] and "cid:" not in call["plain_html"]
+    assert call["logo"] is lambda_function._LOGO
+
+
+def test_a_sent_application_logs_which_email_went_out(sent, caplog):
+    # The post-apply production check greps this line for path=rich or path=plain.
+    caplog.set_level(logging.INFO)
+    invoke(valid_payload())
+    assert "application sent for role=aws-cloud-engineer path=rich" in [
+        r.getMessage() for r in caplog.records
+    ]
+
+
+def test_send_rich_calls_sesv2_with_simple_content_and_an_inline_logo(monkeypatch):
+    # The same reason test_send_calls_ses_with_the_right_kwargs exists: every other
+    # test replaces send_rich() whole, so its body would otherwise never run.
+    calls = []
+
+    class FakeSesV2:
+        def send_email(self, **kwargs):
+            calls.append(kwargs)
+
+    monkeypatch.setattr(lambda_function, "_client_v2", lambda: FakeSesV2())
+    lambda_function.send_rich("Subject line", "<p>html</p>", "text", "ada@example.com", b"PNG")
+    assert calls == [
+        {
+            "FromEmailAddress": "careers@binbash.co",
+            "Destination": {"ToAddresses": ["people@binbash.com.ar"]},
+            "ReplyToAddresses": ["ada@example.com"],
+            "Content": {
+                "Simple": {
+                    "Subject": {"Data": "Subject line", "Charset": "UTF-8"},
+                    "Body": {
+                        "Html": {"Data": "<p>html</p>", "Charset": "UTF-8"},
+                        "Text": {"Data": "text", "Charset": "UTF-8"},
+                    },
+                    "Attachments": [
+                        {
+                            "FileName": "binbash-logo.png",
+                            "ContentType": "image/png",
+                            "ContentDisposition": "INLINE",
+                            "ContentId": LOGO_CID,
+                            "ContentTransferEncoding": "BASE64",
+                            "RawContent": b"PNG",
+                        }
+                    ],
+                }
+            },
+        }
+    ]
+
+
+def test_the_branded_attempt_is_time_boxed(monkeypatch):
+    # The function has 10 s in all (lambda.tf). A hung SES v2 call under botocore's
+    # defaults (60 s timeouts, retries) would spend the time the fallback needs.
+    built = {}
+    monkeypatch.setattr(
+        lambda_function.boto3,
+        "client",
+        lambda name, **kw: built.update(name=name, **kw) or object(),
+    )
+    monkeypatch.setattr(lambda_function, "_sesv2", None)
+    _REAL_CLIENT_V2()
+    config = built["config"]
+    assert built["name"] == "sesv2"
+    assert config is lambda_function._SESV2_CONFIG
+    assert config.connect_timeout + config.read_timeout <= 4
+
+
+import os
+
+import boto3
+import botocore.retries.standard
+from botocore.exceptions import ReadTimeoutError
+
+
+def test_the_branded_attempt_is_made_once(monkeypatch):
+    # The time box above holds only for ONE attempt. botocore's retries "max_attempts"
+    # counts retries, not attempts, so {"max_attempts": 1} meant two: about 9 s against
+    # a hung endpoint, leaving the fallback about 1 s of the 10. Reading the config back
+    # cannot see that, so count what a real client does with the module's own config,
+    # offline: each attempt is stopped before it opens a socket.
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", os.devnull)
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", os.devnull)
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    # No backoff sleep between attempts, so a regression fails fast instead of slowly.
+    monkeypatch.setattr(botocore.retries.standard.ExponentialBackoff, "delay_amount", lambda self, context: 0)
+    client = boto3.session.Session().client(
+        "sesv2",
+        region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+        config=lambda_function._SESV2_CONFIG,
+    )
+    attempts = []
+
+    def hang(request, **_):
+        attempts.append(request.url)
+        raise ReadTimeoutError(endpoint_url=request.url)
+
+    client.meta.events.register("before-send.sesv2.SendEmail", hang)
+    with pytest.raises(ReadTimeoutError):
+        client.send_email(
+            FromEmailAddress="careers@binbash.co",
+            Destination={"ToAddresses": ["people@binbash.co"]},
+            Content={"Simple": {"Subject": {"Data": "s"}, "Body": {"Text": {"Data": "t"}}}},
+        )
+    assert len(attempts) == 1
+
+
 @pytest.mark.parametrize(
     "value,expected",
     [
@@ -562,3 +1000,22 @@ def test_log_level_falls_back_to_info_for_garbage(monkeypatch, value, expected):
 
 def test_logger_is_not_the_root_logger():
     assert lambda_function.LOGGER.name != "root"
+
+
+from lambda_function import LOGO_HEIGHT, LOGO_WIDTH
+
+
+def test_the_committed_logo_is_a_png_at_twice_its_display_size():
+    # The <img> tag declares LOGO_WIDTH x LOGO_HEIGHT; the file is rasterised at 2x so
+    # it stays sharp on a retina screen. A PNG regenerated at any other size would
+    # render blurred or stretched, and nothing else here would notice.
+    logo = lambda_function._load_logo()
+    assert logo[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">II", logo[16:24]) == (2 * LOGO_WIDTH, 2 * LOGO_HEIGHT)
+
+
+def test_a_missing_logo_loads_as_none_and_warns(tmp_path, caplog):
+    # None is what sends the application through the logo-free path instead of
+    # failing it: an unreadable logo must never cost an application.
+    assert lambda_function._load_logo(str(tmp_path / "absent.png")) is None
+    assert [r for r in caplog.records if r.levelno == logging.WARNING]

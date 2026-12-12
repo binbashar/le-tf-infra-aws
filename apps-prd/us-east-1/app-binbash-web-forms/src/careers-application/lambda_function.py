@@ -4,9 +4,11 @@ Receives the JSON the binbash.co careers form posts, validates it, and emails it
 to the hiring inbox through SES. Contract:
 bb-sales-tools/docs/superpowers/specs/2026-09-08-careers-application-form-design.md §4
 
-Four functions, deliberately: parse_body, validate and render are pure — no boto3,
-no environment — so the whole validation and escaping surface is testable with no
-AWS credentials. send() is the only part that touches AWS.
+parse_body, validate and render are pure — no boto3, no environment — so the whole
+validation and escaping surface is testable with no AWS credentials. send,
+send_rich and deliver are the only parts that touch AWS: deliver tries the branded
+email through SES v2 (send_rich) and falls back to the logo-free one through SES v1
+(send), so the logo can never cost an application.
 """
 
 import base64
@@ -14,8 +16,10 @@ import html as html_module
 import json
 import logging
 import os
+from urllib.parse import quote
 
 import boto3
+from botocore.config import Config
 
 MAX_BODY_BYTES = 32 * 1024
 
@@ -79,17 +83,23 @@ def parse_body(event):
 # offers it. The key stays here anyway: a browser holding a cached copy of the old
 # page still posts it, and dropping the key would reject that applicant rather than
 # mail their application. It is the one key with no posting behind it, which is why
-# its display name says so -- the label reaches the email subject, and "Partner
-# Account Manager" alone would not tell the reader which territory to reply about.
+# its display name says so -- the label reaches the email subject, and "Account
+# Manager" alone would not tell the reader which territory to reply about.
+#
+# The territory labels say "Account Manager", not "Partner Account Manager": the site
+# retitled both cards on 2026-09-14 (bb-ai-sales-tools PRD F-CAREERS-18) and the
+# email kept the old title until 2026-12-11. The slugs keep "partner-" on purpose --
+# renaming a slug is a cross-repo change (see careers-form.ts), a label is not.
 ROLES = {
     "presales-solutions-architect": "Presales Solutions Architect",
     "tech-delivery-manager": "Tech Delivery Manager",
     "aws-cloud-engineer": "AWS Cloud Engineer",
     "ai-ml-engineer": "AI/ML Engineer",
     "data-engineer": "Data Engineer",
-    "partner-account-manager-latam": "Partner Account Manager (LATAM)",
-    "partner-account-manager-namer": "Partner Account Manager (US & Canada)",
-    "partner-account-manager": "Partner Account Manager (territory unstated - cached form)",
+    "dba-engineer": "DBA Engineer",
+    "partner-account-manager-latam": "Account Manager (LATAM)",
+    "partner-account-manager-namer": "Account Manager (US & Canada)",
+    "partner-account-manager": "Account Manager (territory unstated - cached form)",
     "general": "General application",
 }
 
@@ -253,12 +263,10 @@ def validate(payload):
 
 
 # Order matters: this is the order a recruiter reads them in.
-_FIELD_LABELS = (
-    ("name", "Name"),
+# The email's DETAILS table, top to bottom. Name, country, experience and seniority
+# are not rows of their own: the headline and the summary chips above show them.
+_DETAIL_ROWS = (
     ("email", "Email"),
-    ("country", "Country"),
-    ("experience", "Years of experience"),
-    ("seniority", "Seniority"),
     ("linkedin", "LinkedIn"),
     ("github", "GitHub / portfolio"),
     ("awsCerts", "AWS certifications"),
@@ -279,66 +287,332 @@ def _aws_partner_value(payload):
     return ""
 
 
-def render(payload):
+# The form's own English labels (bb-ai-sales-tools careers-form.ts experienceOptions
+# and seniorityOptions), so a chip reads exactly what the candidate picked. Looked up
+# with .get(value, value): a value validate() accepts but these maps lack prints raw
+# rather than raising, which would turn a missing label into a lost application.
+EXPERIENCE_LABELS = {
+    "0-2": "0–2 years",
+    "3-5": "3–5 years",
+    "6-9": "6–9 years",
+    "10+": "10+ years",
+}
+SENIORITY_LABELS = {
+    "junior": "Junior",
+    "semi-senior": "Semi-senior",
+    "senior": "Senior",
+    "lead": "Lead / Staff",
+}
+
+
+# The logo travels inside the email as an inline (cid:) attachment rather than as a
+# link: Gmail renders no SVG and strips data: URIs, and a hosted image stays blank
+# wherever remote images are blocked. binbash-logo.png is the site's nav wordmark
+# (bb-ai-sales-tools apps/binbash-web/public/images/binbash/binbash-nav-icon.svg)
+# rasterised onto the header's ink at twice LOGO_WIDTH x LOGO_HEIGHT, so it stays
+# sharp on a retina screen. README.md has the command that regenerates it.
+LOGO_CID = "binbash-logo"
+LOGO_WIDTH = 122
+LOGO_HEIGHT = 24
+LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "binbash-logo.png")
+
+
+# Brand colours (bb-ai-sales-tools tailwind.preset.ts: bb-bg, bb-accent, bb-text,
+# bb-gray) and the light body's neutrals, as in the approved mockup.
+_INK = "#181917"
+_LIME = "#D5EE1C"
+_OFF_WHITE = "#F5F5F5"
+_DASH_GREY = "#9A9A8E"
+_MUTED = "#6B6B60"
+_SOFT = "#55574F"
+_CHIP_BG = "#EFEFEA"
+_QUOTE_BG = "#F6F6F2"
+_FOOTER_BG = "#F4F4F1"
+_PAGE_BG = "#F2F2F0"
+# A system stack: Gmail loads no web fonts (spec §3).
+_FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+
+# The first sentence is the old body's wording, kept for any Gmail filter that
+# matches it. Reply-To is the candidate (send() sets it), which the second promises.
+_FOOTER_TEXT = (
+    "Application received from binbash.co. Hitting Reply writes straight to the candidate."
+)
+
+_CAREERS_URL = "https://www.binbash.co/people/careers/"
+# Slugs with no posting page of their own: the general application, and the retired
+# territory-less Account Manager slug that only a cached form still posts.
+_NO_POSTING = frozenset({"general", "partner-account-manager"})
+
+
+def _posting_url(slug):
+    """The role's page on binbash.co, or the careers page for a slug with none."""
+    if slug in _NO_POSTING:
+        return _CAREERS_URL
+    return f"{_CAREERS_URL}{slug}/"
+
+
+def _initials(name):
+    """The avatar's letters: the first character of each of the first two
+    whitespace-separated words, uppercased. A one-word name gives one letter."""
+    return "".join(word[0] for word in name.split()[:2]).upper()
+
+
+def _mailto(address, subject=None):
+    """A mailto: URL to `address`, with `subject` pre-filled when given.
+
+    Both parts are percent-encoded. validate() accepts an address such as
+    "ada@example.com?body=hi" (one @, a dot in the domain, no whitespace); left
+    raw, its "?" would start a query and write into the recruiter's draft. A role
+    label's "&" would likewise cut the subject short. The result is a URL, not
+    markup: render() still html-escapes it like every other value.
+    """
+    url = "mailto:" + quote(address, safe="@")
+    if subject:
+        url += "?subject=" + quote(subject)
+    return url
+
+
+def render(payload, logo_cid=None):
     """Build (subject, html_body, text_body) from a validated payload.
 
+    The HTML is the branded layout of bb-ai-sales-tools spec 2026-12-11 §5.2, top
+    to bottom: the header band, who applied for what, the summary chips, the
+    buttons, the message, the details, the footer. With logo_cid the header shows
+    the logo as <img src="cid:{logo_cid}"> -- the caller attaches the PNG under
+    that Content-ID. Without it the header spells "binbash" in styled text and the
+    body holds no <img> and no "cid:" at all, so a send that cannot carry the
+    attachment never shows a broken-image box. text_body is the same either way.
+
     THE ONLY PLACE ESCAPING HAPPENS. Every value below goes through
-    html.escape(quote=True) before it reaches the HTML body — quote=True because
-    a bare `"` in a name is enough to break out of an attribute. This app's own
-    monorepo shipped exactly this bug once (AI Use Case Lab SES notification,
-    fixed in PR #173), which is why every free-text field has its own escaping
-    test (name, email, country, linkedin, github, awsCerts, awsPartnerName,
-    message). The closed-set fields — role, experience, seniority, locale,
-    awsPartner — are excluded from that set of tests because validate()
-    constrains them to a fixed handful of safe literals before render() ever
-    runs; they still pass through html.escape() here, just without a dedicated
-    adversarial test.
+    html.escape(quote=True) once, where it is interpolated -- quote=True because a
+    bare `"` in a name is enough to break out of an attribute, and several values
+    sit inside href="..." here: the LinkedIn and posting buttons, the details
+    links, and the two mailto: links. This app's own monorepo shipped exactly this
+    bug once (AI Use Case Lab SES notification, fixed in PR #173), which is why
+    every free-text field has its own escaping test (name, email, country,
+    linkedin, github, awsCerts, awsPartnerName, message), each run against both
+    variants, and each URL field has a test that a quote in it cannot leave its
+    href. The closed-set fields -- role, experience, seniority, locale, awsPartner
+    -- are excluded from that set of tests because validate() constrains them to a
+    fixed handful of safe literals before render() ever runs; they still pass
+    through html.escape() here, just without a dedicated adversarial test.
 
     The subject is a header, not markup, so it carries the raw value: escaping it
     would put `&lt;` in a recruiter's inbox.
     """
-    role_label = ROLES[payload["role"]]
+
+    def e(value):
+        return html_module.escape(value, quote=True)
+
+    role = payload["role"]
+    role_label = ROLES[role]
     name = _text(payload, "name")
     subject = f"[careers] {role_label} — {name}"
 
-    values = {key: _text(payload, key) for key, _ in _FIELD_LABELS}
-    values["experience"] = payload["experience"]
-    values["seniority"] = payload["seniority"]
-    values["awsPartner"] = _aws_partner_value(payload)
+    email = _text(payload, "email")
+    linkedin = _text(payload, "linkedin")
+    locale = payload["locale"].upper()
+    posting = _posting_url(role)
+    first_name = (name.split() or [""])[0]
+    reply_subject = f"Your application to binbash — {role_label}"
+    # message is the one field _text() lets keep internal newlines -- escape first,
+    # then turn each surviving \n into a <br> so a multi-paragraph message does not
+    # fuse into one line in the HTML. The text body needs no conversion.
     message = _text(payload, "message", keep_newlines=True)
 
-    rows = []
-    text_lines = [f"{role_label} — {name}", ""]
-    for key, label in _FIELD_LABELS:
-        raw = values.get(key) or "—"
-        rows.append(
-            "<tr>"
-            f'<td style="padding:6px 16px 6px 0;color:#6b6b60;vertical-align:top;">{html_module.escape(label, quote=True)}</td>'
-            f'<td style="padding:6px 0;">{html_module.escape(raw, quote=True)}</td>'
-            "</tr>"
-        )
-        text_lines.append(f"{label}: {raw}")
+    chips = [
+        SENIORITY_LABELS.get(payload["seniority"], payload["seniority"]),
+        EXPERIENCE_LABELS.get(payload["experience"], payload["experience"]),
+        _text(payload, "country"),
+    ]
+    # Only after a "yes": validate() does not check the name after a "no", so it
+    # must not reach either body then.
+    partner_chip = ""
+    if payload.get("awsPartner") == "yes":
+        partner_chip = f"Ex-AWS Partner · {_text(payload, 'awsPartnerName')}"
 
-    # message is the one field _text() lets keep internal newlines (keep_newlines
-    # above) — escape first, then turn each surviving \n into a <br> so multi-
-    # paragraph messages don't fuse into one line in the HTML body. The plain
-    # text body needs no such conversion: a literal \n already reads as a line
-    # break there.
-    escaped_message = html_module.escape(message or "—", quote=True).replace("\n", "<br>")
-    text_lines += ["", "Message:", message or "—"]
+    details = {key: _text(payload, key) for key, _ in _DETAIL_ROWS}
+    details["awsPartner"] = _aws_partner_value(payload)
 
-    html_body = (
-        '<html><body style="font-family:system-ui,-apple-system,sans-serif;color:#181917;">'
-        f"<h2 style=\"margin:0 0 4px;\">{html_module.escape(role_label, quote=True)}</h2>"
-        f'<p style="margin:0 0 16px;color:#6b6b60;">Application received from binbash.co '
-        f'({html_module.escape(payload["locale"], quote=True)})</p>'
-        f'<table style="border-collapse:collapse;font-size:14px;">{"".join(rows)}</table>'
-        f'<h3 style="margin:24px 0 4px;">Message</h3>'
-        f'<p style="margin:0;font-size:14px;">{escaped_message}</p>'
-        "</body></html>"
+    text_body = "\n".join(
+        [
+            f"{name} applied for {role_label} · binbash.co ({locale})",
+            " · ".join(chips + ([partner_chip] if partner_chip else [])),
+            "",
+            f"Reply: hit Reply, it goes to {email}",
+            f"LinkedIn: {linkedin}",
+            f"Posting: {posting}",
+            "",
+            "In their words:",
+            message or "No message.",
+            "",
+            *(f"{label}: {details[key] or '—'}" for key, label in _DETAIL_ROWS),
+            "",
+            _FOOTER_TEXT,
+        ]
     )
 
-    return subject, html_body, "\n".join(text_lines)
+    # --- HTML: tables and inline styles only, per the spec's email constraints (§3).
+    if logo_cid:
+        brand = (
+            f'<img src="cid:{e(logo_cid)}" width="{LOGO_WIDTH}" height="{LOGO_HEIGHT}" '
+            f'alt="binbash" style="display:block;border:0;width:{LOGO_WIDTH}px;'
+            f"height:{LOGO_HEIGHT}px;color:{_OFF_WHITE};font-size:20px;font-weight:800;"
+            f'line-height:{LOGO_HEIGHT}px;">'
+        )
+    else:
+        brand = (
+            f'<span style="color:{_OFF_WHITE};font-size:20px;font-weight:800;'
+            f'line-height:{LOGO_HEIGHT}px;">binbash</span>'
+        )
+
+    def chip(label, background, weight):
+        return (
+            '<span style="display:inline-block;margin:0 6px 6px 0;padding:5px 11px;'
+            f"border-radius:999px;background:{background};color:{_INK};font-size:13px;"
+            f'font-weight:{weight};line-height:1.3;">{e(label)}</span>'
+        )
+
+    chips_html = "".join(chip(label, _CHIP_BG, 600) for label in chips)
+    if partner_chip:
+        chips_html += chip(partner_chip, _LIME, 700)
+
+    # "Bulletproof" buttons: the fill sits on a table cell, so a client that ignores
+    # padding on links still shows a button. Each one is inline-block so the row
+    # wraps on a phone instead of widening the card.
+    def button(href, label, primary):
+        if primary:
+            cell, padding, weight = f"background:{_LIME};", "11px 18px", 700
+        else:
+            cell, padding, weight = f"background:#FFFFFF;border:1px solid {_INK};", "10px 16px", 600
+        return (
+            '<div style="display:inline-block;margin:0 8px 8px 0;vertical-align:top;">'
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+            f'<td style="{cell}border-radius:8px;">'
+            f'<a href="{e(href)}" style="display:inline-block;padding:{padding};'
+            f"font-family:{_FONT};font-size:14px;font-weight:{weight};line-height:1.2;"
+            f'color:{_INK};text-decoration:none;border-radius:8px;">{e(label)}</a>'
+            "</td></tr></table></div>"
+        )
+
+    buttons_html = (
+        button(_mailto(email, reply_subject), f"Reply to {first_name}", primary=True)
+        + button(linkedin, "LinkedIn", primary=False)
+        + button(posting, "View posting", primary=False)
+    )
+
+    if message:
+        message_html = e(message).replace("\n", "<br>")
+    else:
+        message_html = f'<span style="color:{_MUTED};">No message.</span>'
+
+    def link(href, label):
+        return (
+            f'<a href="{e(href)}" style="color:{_INK};text-decoration:underline;">'
+            f"{e(label)}</a>"
+        )
+
+    def detail(key):
+        value = details[key]
+        if not value:
+            return f'<span style="color:{_DASH_GREY};">—</span>'
+        if key == "email":
+            return link(_mailto(value), value)
+        if key in _URL_FIELDS:
+            return link(value, value)
+        return e(value)
+
+    rows = []
+    for index, (key, label) in enumerate(_DETAIL_ROWS):
+        rule = "" if index == len(_DETAIL_ROWS) - 1 else f"border-bottom:1px solid {_CHIP_BG};"
+        rows.append(
+            "<tr>"
+            f'<td style="width:42%;padding:7px 16px 7px 0;vertical-align:top;'
+            f'color:{_MUTED};{rule}">{e(label)}</td>'
+            '<td style="padding:7px 0;vertical-align:top;word-break:break-word;'
+            f'overflow-wrap:anywhere;{rule}">{detail(key)}</td>'
+            "</tr>"
+        )
+
+    def section(title):
+        return (
+            '<div style="margin-top:26px;font-size:11px;font-weight:700;'
+            f'letter-spacing:.1em;color:{_MUTED};">{e(title)}</div>'
+        )
+
+    html_body = "".join(
+        [
+            "<!DOCTYPE html>",
+            '<html lang="en"><head>',
+            '<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">',
+            '<meta name="viewport" content="width=device-width, initial-scale=1">',
+            '<meta name="color-scheme" content="light">',
+            '<meta name="supported-color-schemes" content="light">',
+            "</head>",
+            f'<body style="margin:0;padding:0;background:{_PAGE_BG};">',
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            f'border="0" style="background:{_PAGE_BG};">',
+            '<tr><td align="center" style="padding:24px 12px;">',
+            '<table role="presentation" width="600" cellpadding="0" cellspacing="0" '
+            'border="0" style="width:100%;max-width:600px;background:#FFFFFF;'
+            f'border-radius:10px;font-family:{_FONT};color:{_INK};">',
+            # 1. The header band and the lime rule under it.
+            f'<tr><td style="background:{_INK};padding:18px 28px;border-radius:10px 10px 0 0;">',
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'border="0"><tr>',
+            f'<td align="left" valign="middle">{brand}</td>',
+            '<td align="right" valign="middle" style="font-size:11px;font-weight:700;'
+            f'letter-spacing:.12em;color:{_LIME};">NEW APPLICATION</td>',
+            "</tr></table></td></tr>",
+            '<tr><td style="height:4px;line-height:4px;font-size:4px;'
+            f'background:{_LIME};">&nbsp;</td></tr>',
+            '<tr><td style="padding:26px 28px 22px;">',
+            # 2. Who, and what for. The avatar is its own table so a name that wraps
+            # to two lines cannot stretch the circle into an oval.
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'border="0"><tr>',
+            '<td width="46" valign="middle" style="width:46px;">',
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>',
+            '<td width="46" height="46" align="center" valign="middle" '
+            'style="width:46px;height:46px;border-radius:50%;'
+            f"background:{_LIME};color:{_INK};font-size:17px;font-weight:800;"
+            f'line-height:46px;text-align:center;">{e(_initials(name))}</td>',
+            "</tr></table></td>",
+            '<td valign="middle" style="padding-left:14px;">',
+            '<div style="font-size:22px;font-weight:800;line-height:1.2;'
+            f'word-break:break-word;overflow-wrap:anywhere;">{e(name)}</div>',
+            f'<div style="margin-top:2px;font-size:14px;line-height:1.4;color:{_SOFT};">'
+            f"applied for <b>{e(role_label)}</b> · binbash.co ({e(locale)})</div>",
+            "</td></tr></table>",
+            # 3. The summary chips.
+            f'<div style="margin-top:18px;">{chips_html}</div>',
+            # 4. The buttons.
+            f'<div style="margin-top:14px;">{buttons_html}</div>',
+            # 5. In their words.
+            section("IN THEIR WORDS"),
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'border="0" style="margin-top:8px;table-layout:fixed;"><tr>',
+            f'<td style="background:{_QUOTE_BG};border-left:4px solid {_LIME};'
+            "border-radius:4px;padding:14px 16px;font-size:14px;line-height:1.55;"
+            f'word-break:break-word;overflow-wrap:anywhere;">{message_html}</td>',
+            "</tr></table>",
+            # 6. The details.
+            section("DETAILS"),
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'border="0" style="margin-top:6px;border-collapse:collapse;font-size:14px;'
+            f'table-layout:fixed;">{"".join(rows)}</table>',
+            "</td></tr>",
+            # 7. The footer.
+            f'<tr><td style="background:{_FOOTER_BG};padding:14px 28px;font-size:12px;'
+            f'line-height:1.5;color:{_MUTED};border-radius:0 0 10px 10px;">'
+            f"{e(_FOOTER_TEXT)}</td></tr>",
+            "</table>",
+            "</td></tr></table>",
+            "</body></html>",
+        ]
+    )
+
+    return subject, html_body, text_body
 
 
 _LOG_LEVELS = {
@@ -365,7 +639,45 @@ def _log_level():
 LOGGER = logging.getLogger(__name__)
 LOGGER.setLevel(_log_level())
 
+
+def _load_logo(path=LOGO_PATH):
+    """The logo's bytes, or None when the file cannot be read.
+
+    None is not an error: it sends every application through the logo-free email
+    instead. A missing logo must never cost an application, so this warns and
+    carries on rather than failing the cold start.
+    """
+    try:
+        with open(path, "rb") as logo:
+            return logo.read()
+    except OSError:
+        LOGGER.warning("logo unreadable at %s; sending without it", path)
+        return None
+
+
+# Read once per cold start, after LOGGER exists so the warning above has somewhere to go.
+_LOGO = _load_logo()
+
+# What deliver() logs when the branded email fails and the logo-free one goes out
+# instead. It must contain neither phrase monitoring.tf's lost-application alarm
+# matches ("SES send failed", "unhandled error in lambda_handler"): a fallback is an
+# application that WAS delivered, and must not page anyone. A test reads
+# monitoring.tf to hold the two files together.
+FALLBACK_MESSAGE = "branded email failed; falling back to the logo-free email"
+
 _ses = None
+_sesv2 = None
+
+# The branded attempt is time-boxed: the function has 10 s in all (lambda.tf), and a
+# hung SES v2 call under botocore's defaults (60 s timeouts, retries) would spend
+# the time the logo-free send needs. One attempt: at most 1 s to connect, 3 s to read.
+# total_max_attempts, not max_attempts: botocore's max_attempts counts RETRIES, so
+# {"max_attempts": 1} is two attempts -- about 9 s against a hung endpoint.
+_SESV2_CONFIG = Config(
+    connect_timeout=1,
+    read_timeout=3,
+    retries={"mode": "standard", "total_max_attempts": 1},
+)
 
 
 def _client():
@@ -399,6 +711,68 @@ def _response(status, payload):
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps(payload),
     }
+
+
+
+def _client_v2():
+    """The SES v2 client for the branded email, built lazily like _client()."""
+    global _sesv2
+    if _sesv2 is None:
+        _sesv2 = boto3.client("sesv2", config=_SESV2_CONFIG)
+    return _sesv2
+
+
+def send_rich(subject, html_body, text_body, reply_to, logo):
+    """One SES v2 SendEmail with the logo attached inline under LOGO_CID, the
+    Content-ID that render(payload, logo_cid=LOGO_CID) points its <img> at.
+    Raises whatever boto3 raises; deliver() decides what that means."""
+    _client_v2().send_email(
+        FromEmailAddress=os.environ["SES_FROM_EMAIL"],
+        Destination={"ToAddresses": [os.environ["CAREERS_RECIPIENT"]]},
+        ReplyToAddresses=[reply_to],
+        Content={
+            "Simple": {
+                "Subject": {"Data": subject, "Charset": "UTF-8"},
+                "Body": {
+                    "Html": {"Data": html_body, "Charset": "UTF-8"},
+                    "Text": {"Data": text_body, "Charset": "UTF-8"},
+                },
+                "Attachments": [
+                    {
+                        "FileName": "binbash-logo.png",
+                        "ContentType": "image/png",
+                        "ContentDisposition": "INLINE",
+                        "ContentId": LOGO_CID,
+                        "ContentTransferEncoding": "BASE64",
+                        "RawContent": logo,
+                    }
+                ],
+            }
+        },
+    )
+
+
+def deliver(*, subject, rich_html, plain_html, text_body, reply_to, logo):
+    """Send one application email and return which one went out: "rich" or "plain".
+
+    A layered defence, so the logo can never cost an application. With the logo
+    loaded, the branded email goes through SES v2 (send_rich). If that raises, for
+    any reason -- an IAM denial, a runtime SDK that does not know Attachments, a
+    throttle, the time box above -- the failure is logged under FALLBACK_MESSAGE and
+    the logo-free email goes through SES v1 exactly as before (send). With no logo,
+    straight to SES v1. Only an SES v1 failure raises; the handler answers 500.
+
+    A v2 failure after SES accepted the message (a lost response) can send a
+    duplicate. A duplicate beats a lost application.
+    """
+    if logo:
+        try:
+            send_rich(subject, rich_html, text_body, reply_to, logo)
+            return "rich"
+        except Exception:
+            LOGGER.exception(FALLBACK_MESSAGE)
+    send(subject, plain_html, text_body, reply_to)
+    return "plain"
 
 
 def lambda_handler(event, _context):
@@ -436,17 +810,26 @@ def lambda_handler(event, _context):
             LOGGER.info("validation failed for fields: %s", ",".join(failed))
             return _response(400, {"ok": False, "error": "validation", "fields": failed})
 
-        subject, html_body, text_body = render(payload)
+        subject, rich_html, text_body = render(payload, logo_cid=LOGO_CID)
+        _, plain_html, _ = render(payload)
 
         try:
-            send(subject, html_body, text_body, _text(payload, "email"))
+            path = deliver(
+                subject=subject,
+                rich_html=rich_html,
+                plain_html=plain_html,
+                text_body=text_body,
+                reply_to=_text(payload, "email"),
+                logo=_LOGO,
+            )
         except Exception:
             # exception() logs the traceback to CloudWatch; the body says nothing, so
-            # an IAM or SES error never reaches a browser.
+            # an IAM or SES error never reaches a browser. Keep the message exactly:
+            # monitoring.tf's lost-application alarm matches it.
             LOGGER.exception("SES send failed")
             return _response(500, {"ok": False, "error": "server"})
 
-        LOGGER.info("application sent for role=%s", payload["role"])
+        LOGGER.info("application sent for role=%s path=%s", payload["role"], path)
         return _response(200, {"ok": True})
     except Exception:
         LOGGER.exception("unhandled error in lambda_handler")
