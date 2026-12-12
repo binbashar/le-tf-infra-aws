@@ -452,6 +452,48 @@ data "aws_iam_policy_document" "data_scientist" {
       ]
     }
   }
+
+  # Geographic cross-Region inference profiles (us.*, eu.*, ...) route the call
+  # to destination Regions outside the list above (e.g. us-west-1), and each
+  # one evaluates the foundation model ARN in that Region. Allow invoking a
+  # model in any Region only when the call comes through an inference profile;
+  # the profile itself is still bound to the Regions allowed above.
+  statement {
+    sid = "BedrockCrossRegionInference"
+    actions = [
+      "bedrock:InvokeModel",
+      "bedrock:InvokeModelWithBidirectionalStream",
+      "bedrock:InvokeModelWithResponseStream",
+    ]
+    resources = ["arn:aws:bedrock:*::foundation-model/*"]
+    condition {
+      test     = "ArnLike"
+      variable = "bedrock:InferenceProfileArn"
+      values = [
+        "arn:aws:bedrock:*:*:application-inference-profile/*",
+        "arn:aws:bedrock:*:*:inference-profile/*",
+      ]
+    }
+  }
+
+  # Global cross-Region inference profiles (global.*) also evaluate the call
+  # against the Region-agnostic foundation model ARN, with aws:RequestedRegion
+  # set to "unspecified", so the Region condition above cannot match it.
+  # Models served only through a global profile need this statement.
+  statement {
+    sid = "BedrockGlobalCrossRegionInference"
+    actions = [
+      "bedrock:InvokeModel",
+      "bedrock:InvokeModelWithBidirectionalStream",
+      "bedrock:InvokeModelWithResponseStream",
+    ]
+    resources = ["arn:aws:bedrock:::foundation-model/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = ["unspecified"]
+    }
+  }
 }
 
 data "aws_iam_policy_document" "marketplaceandpartnercentral" {
