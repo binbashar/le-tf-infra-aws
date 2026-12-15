@@ -123,81 +123,31 @@ module "iam_assumable_role_velero" {
 
 }
 
+
 #
-# Assumable Role: AWSServiceRoleForOrganizations
+# Service-linked roles: AWSServiceRoleForOrganizations, AWSServiceRoleForSupport
+# and AWSServiceRoleForTrustedAdvisor. AWS creates them and only AWS can modify
+# them, so they are not managed here: these blocks make OpenTofu forget them
+# without deleting them from the account. Once applied in every account, the
+# blocks can be deleted.
 #
-module "iam_assumable_role_service_organizations" {
-  source = "github.com/binbashar/terraform-aws-iam.git//modules/iam-assumable-role?ref=v5.60.0"
-
-  trusted_role_services = [
-    "organizations.amazonaws.com"
-  ]
-  # Service-linked role: AWS owns its trust policy and rejects any change to it
-  # (UnmodifiableEntity), so keep the module from adding sts:TagSession.
-  trusted_role_actions = ["sts:AssumeRole"]
-
-  create_role      = true
-  role_name        = "AWSServiceRoleForOrganizations"
-  role_description = "Service-linked role used by AWS Organizations to enable integration of other AWS services with Organizations."
-  role_path        = "/aws-service-role/organizations.amazonaws.com/"
-
-  role_requires_mfa = false
-
-  custom_role_policy_arns = [
-    "arn:aws:iam::aws:policy/aws-service-role/AWSOrganizationsServiceTrustPolicy"
-  ]
-
+removed {
+  from = module.iam_assumable_role_service_organizations
+  lifecycle {
+    destroy = false
+  }
 }
 
-#
-# Assumable Role: AWSServiceRoleForSupport
-#
-module "iam_assumable_role_service_support" {
-  source = "github.com/binbashar/terraform-aws-iam.git//modules/iam-assumable-role?ref=v5.60.0"
-
-  trusted_role_services = [
-    "support.amazonaws.com"
-  ]
-  # Service-linked role: AWS owns its trust policy and rejects any change to it
-  # (UnmodifiableEntity), so keep the module from adding sts:TagSession.
-  trusted_role_actions = ["sts:AssumeRole"]
-
-  create_role      = true
-  role_name        = "AWSServiceRoleForSupport"
-  role_description = "Enables resource access for AWS to provide billing, administrative and support services"
-  role_path        = "/aws-service-role/support.amazonaws.com/"
-
-  role_requires_mfa = false
-
-  custom_role_policy_arns = [
-    "arn:aws:iam::aws:policy/aws-service-role/AWSSupportServiceRolePolicy"
-  ]
-
+removed {
+  from = module.iam_assumable_role_service_support
+  lifecycle {
+    destroy = false
+  }
 }
 
-#
-# Assumable Role: AWSServiceRoleForTrustedadvisor
-#
-module "iam_assumable_role_service_trustedadvisor" {
-  source = "github.com/binbashar/terraform-aws-iam.git//modules/iam-assumable-role?ref=v5.60.0"
-
-  trusted_role_services = [
-    "trustedadvisor.amazonaws.com"
-  ]
-  # Service-linked role: AWS owns its trust policy and rejects any change to it
-  # (UnmodifiableEntity), so keep the module from adding sts:TagSession.
-  trusted_role_actions = ["sts:AssumeRole"]
-
-  create_role      = true
-  role_name        = "AWSServiceRoleForTrustedAdvisor"
-  role_description = "Access for the AWS Trusted Advisor Service to help reduce cost, increase performance, and improve security of your AWS environment."
-  role_path        = "/aws-service-role/trustedadvisor.amazonaws.com/"
-
-  role_requires_mfa = false
-
-  custom_role_policy_arns = [
-    "arn:aws:iam::aws:policy/aws-service-role/AWSTrustedAdvisorServiceRolePolicy"
-  ]
-
+removed {
+  from = module.iam_assumable_role_service_trustedadvisor
+  lifecycle {
+    destroy = false
+  }
 }
-
