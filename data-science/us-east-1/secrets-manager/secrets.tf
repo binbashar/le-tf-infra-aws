@@ -51,7 +51,7 @@ data "aws_iam_policy_document" "secret_policy" {
     principals {
       type = "AWS"
       identifiers = [
-        "arn:aws:iam::${var.accounts.data-science.id}:role/DevOps"
+        one(data.aws_iam_roles.sso_devops.arns)
       ]
     }
   }

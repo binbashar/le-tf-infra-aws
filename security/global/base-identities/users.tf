@@ -1,23 +1,7 @@
 #
-# AWS IAM Users
+# AWS IAM Users: machine accounts only. People sign in through IAM Identity Center
+# (management/global/sso); IAM users for people are not allowed.
 #
-module "user" {
-  source = "github.com/binbashar/terraform-aws-iam.git//modules/iam-user?ref=v5.60.0"
-
-  for_each = toset(local.users)
-
-  name                    = each.key
-  force_destroy           = true
-  password_reset_required = true
-  password_length         = 30
-
-  create_iam_user_login_profile = true
-  create_iam_access_key         = false
-  upload_iam_user_ssh_key       = false
-
-  pgp_key = file("keys/${each.key}")
-}
-
 module "machine_user" {
   source = "github.com/binbashar/terraform-aws-iam.git//modules/iam-user?ref=v5.60.0"
 

@@ -50,16 +50,6 @@ locals {
   sso_devops_role_arn = one(data.aws_iam_roles.sso_devops.arns)
 
   access_entries = {
-    # Legacy cross-account assumable role
-    devops = {
-      principal_arn = "arn:aws:iam::${var.accounts.apps-devstg.id}:role/DevOps"
-      policy_associations = {
-        admin = {
-          policy_arn   = local.eks_cluster_admin_policy_arn
-          access_scope = { type = "cluster" }
-        }
-      }
-    }
     # SSO DevOps permission set -- the identity that actually applies this layer
     sso_devops = {
       principal_arn = local.sso_devops_role_arn

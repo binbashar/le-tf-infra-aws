@@ -64,7 +64,7 @@ data "aws_iam_policy_document" "bucket_policy" {
 
     principals {
       type        = "AWS"
-      identifiers = ["arn:aws:iam::${var.accounts.apps-devstg.id}:role/DevOps"]
+      identifiers = [one(data.aws_iam_roles.sso_devops.arns)]
     }
 
     actions = [

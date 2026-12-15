@@ -21,9 +21,7 @@ module "iam_assumable_role_oaar" {
   mfa_age              = 3600 # Maximum CLI/API session duration in seconds between 3600 and 43200
   max_session_duration = 7200 # Max age of the session (in seconds) when assuming roles
 
-
 }
-
 
 #
 # Assumable Role Cross-Account: DeployMaster
@@ -60,45 +58,3 @@ module "iam_assumable_role_deploy_master" {
   ]
 }
 
-#
-# Cross-Account Role: Atlantis
-#
-module "iam_assumable_role_atlantis" {
-  source = "github.com/binbashar/terraform-aws-iam.git//modules/iam-assumable-role?ref=v5.60.0"
-
-  create_role       = true
-  role_name         = "Atlantis"
-  role_requires_mfa = false
-
-  trusted_role_arns = [
-    "arn:aws:iam::${var.accounts.security.id}:root",
-  ]
-
-  # Use inline only if you anticipate you won't need to reuse the same policy statements
-  inline_policy_statements = [
-    {
-      sid = "Baseline"
-      actions = [
-        "dynamodb:*",
-        "events:*",
-        "iam:*",
-        "kms:*",
-        "logs:*",
-        "s3:*",
-        "lambda:*",
-        "organizations:Describe*",
-        "organizations:List*",
-        "sso:ListInstances",
-      ]
-      effect    = "Allow"
-      resources = ["*"]
-      conditions = [
-        {
-          test     = "StringEquals"
-          values   = var.regions_allowed
-          variable = "aws:RequestedRegion"
-        }
-      ]
-    }
-  ]
-}
