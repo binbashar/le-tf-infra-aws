@@ -70,7 +70,7 @@ class ScopeTests(unittest.TestCase):
             "shared/us-east-1/base-network",
             "shared/us-east-1/tools-vpn-server",
         }
-        self.disabled = {"shared/us-east-1/tools-vault --", "data-science/us-east-1/airflow-- "}
+        self.disabled = {"shared/us-east-1/tools-jenkins --", "data-science/us-east-1/airflow-- "}
         self.accounts = {"apps-devstg", "shared", "data-science"}
 
     def run_scope(self, paths, *, base_active=None, active=None):
@@ -93,9 +93,9 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual((result["head_layers"], result["base_layers"]), ([], []))
 
     def test_disabled_layer_is_skipped_not_estimated(self):
-        result = self.run_scope(["shared/us-east-1/tools-vault --/main.tf"])
+        result = self.run_scope(["shared/us-east-1/tools-jenkins --/main.tf"])
         self.assertEqual(result["head_layers"], [])
-        self.assertEqual(result["skipped"][0]["path"], "shared/us-east-1/tools-vault --")
+        self.assertEqual(result["skipped"][0]["path"], "shared/us-east-1/tools-jenkins --")
 
     def test_project_config_change_expands_to_every_active_layer(self):
         result = self.run_scope(["config/common-variables.tf"])

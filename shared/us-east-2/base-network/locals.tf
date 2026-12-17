@@ -75,14 +75,6 @@ locals {
         cidr_block  = "${data.terraform_remote_state.tools-vpn-server.outputs.instance_private_ip}/32"
       },
       {
-        rule_number = 910 # vault hvn vpc
-        rule_action = "allow"
-        from_port   = 0
-        to_port     = 65535
-        protocol    = "all"
-        cidr_block  = var.vpc_vault_hvn_cird
-      },
-      {
         rule_number = 920 # NTP traffic
         rule_action = "allow"
         from_port   = 123
@@ -139,14 +131,7 @@ locals {
   }
 
   # apps-devstg-dr
-  apps-devstg-dr-vpcs = {
-    apps-devstg-k8s-eks-v117-dr = {
-      region  = var.region
-      profile = "${var.project}-apps-devstg-devops"
-      bucket  = "${var.project}-apps-devstg-terraform-backend"
-      key     = "apps-devstg/k8s-eks-v1.17-dr/network/terraform.tfstate"
-    }
-  }
+  apps-devstg-dr-vpcs = {}
 
   # apps-prd-dr
   apps-prd-dr-vpcs = {}
