@@ -46,3 +46,12 @@ repos:
         language: system
         pass_filenames: false
         files: \.tf$
+      # Whole-tree check: an active layer must commit its lock file, so a
+      # provider only changes through a reviewed PR and CI's
+      # `init -lockfile=readonly` can verify it.
+      - id: lock-file-per-active-layer
+        name: Every active layer commits .terraform.lock.hcl
+        entry: python3 @bin/scripts/lock_files/check.py --root .
+        language: system
+        pass_filenames: false
+        files: (\.tf|\.terraform\.lock\.hcl)$
