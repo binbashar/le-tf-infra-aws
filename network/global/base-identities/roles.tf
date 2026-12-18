@@ -84,32 +84,3 @@ module "iam_assumable_role_oaar" {
   mfa_age              = 7200 # Maximum CLI/API session duration in seconds between 3600 and 43200
   max_session_duration = 3600 # Max age of the session (in seconds) when assuming roles
 }
-
-
-#
-# Service-linked roles: AWSServiceRoleForOrganizations, AWSServiceRoleForSupport
-# and AWSServiceRoleForTrustedAdvisor. AWS creates them and only AWS can modify
-# them, so they are not managed here: these blocks make OpenTofu forget them
-# without deleting them from the account. Once applied in every account, the
-# blocks can be deleted.
-#
-removed {
-  from = module.iam_assumable_role_service_organizations
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = module.iam_assumable_role_service_support
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = module.iam_assumable_role_service_trustedadvisor
-  lifecycle {
-    destroy = false
-  }
-}
