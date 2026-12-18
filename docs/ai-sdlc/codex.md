@@ -31,7 +31,7 @@ command -v tofu terraform pre-commit uv
 
 Resolve the `leverage` executable before entering a layer, or keep the virtual
 environment activated. Native `tofu` must satisfy that layer's version constraint;
-the pre-commit `terraform_fmt` hook uses Terraform. Root `build.env` describes the
+the pre-commit `tofu-fmt` hook runs the `tofu` on PATH. Root `build.env` describes the
 toolbox image used by older workflows; inspect the specific workflow and installed
 CLI rather than assuming every environment runs the same version or uses Docker.
 

@@ -26,11 +26,6 @@ repos:
         # them. Autofixing whitespace would quietly break it.
         exclude: ^apps-devstg/us-east-1/k8s-eks-demoapps/k8s-components/crds/
 
-  - repo: https://github.com/antonbabenko/pre-commit-terraform
-    rev: v1.55.0
-    hooks:
-      - id: terraform_fmt
-#      - id: terraform_validate
   - repo: https://github.com/renovatebot/pre-commit-hooks
     rev: 44.221.0
     hooks:
@@ -38,6 +33,14 @@ repos:
 
   - repo: local
     hooks:
+      # OpenTofu's own formatter, the binary the repo runs everywhere else
+      # (`leverage tofu format` calls the same command). It rewrites the files
+      # it is given; pre-commit then fails the run because files changed.
+      - id: tofu-fmt
+        name: OpenTofu fmt
+        entry: tofu fmt
+        language: system
+        files: \.(tf|tfvars|tftest\.hcl)$
       # Whole-tree check (pass_filenames: false): a new layer is missing the
       # PRM tag regardless of which file the commit happens to touch.
       - id: prm-apn-id-tag
