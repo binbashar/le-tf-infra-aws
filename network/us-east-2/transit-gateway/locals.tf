@@ -31,14 +31,7 @@ locals {
   }
 
   # apps-devstg-dr
-  apps-devstg-dr-vpcs = {
-    apps-devstg-k8s-eks-dr = {
-      region  = var.region
-      profile = "${var.project}-apps-devstg-devops"
-      bucket  = "${var.project}-apps-devstg-terraform-backend"
-      key     = "apps-devstg/k8s-eks-dr/network/terraform.tfstate"
-    }
-  }
+  apps-devstg-dr-vpcs = {}
 
   # apps-prd-dr
   apps-prd-dr-vpcs = {}
@@ -74,12 +67,6 @@ locals {
       profile = "${var.project}-apps-devstg-devops"
       bucket  = "${var.project}-apps-devstg-terraform-backend"
       key     = "apps-devstg/network/terraform.tfstate"
-    }
-    apps-devstg-k8s-eks = {
-      region  = var.region
-      profile = "${var.project}-apps-devstg-devops"
-      bucket  = "${var.project}-apps-devstg-terraform-backend"
-      key     = "apps-devstg/k8s-eks/network/terraform.tfstate"
     }
     apps-devstg-eks-demoapps = {
       region  = var.region
