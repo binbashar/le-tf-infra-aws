@@ -6,17 +6,11 @@ provider "aws" {
   profile = var.profile
 }
 
-#=============================#
-# Vault Provider Settings     #
-#=============================#
-provider "vault" {
-  address = var.vault_address
-
-  /*
-  Vault token that will be used by Terraform to authenticate.
- admin token from https://portal.cloud.hashicorp.com/.
- */
-  token = var.vault_token
+# The Slack webhook secret lives in the shared account, in the primary region.
+provider "aws" {
+  alias   = "shared"
+  region  = var.region
+  profile = "${var.project}-shared-devops"
 }
 
 #=============================#
@@ -26,8 +20,7 @@ terraform {
   required_version = ">= 1.1.3"
 
   required_providers {
-    aws   = "~> 4.31.0"
-    vault = "~> 2.18.0"
+    aws = "~> 4.31.0"
   }
 
   backend "s3" {
@@ -35,6 +28,7 @@ terraform {
   }
 }
 
-data "vault_generic_secret" "slack_hook_url_monitoring" {
-  path = "secrets/${var.project}/${var.environment}/security-monitoring"
+data "aws_secretsmanager_secret_version" "slack_hook_url_monitoring" {
+  provider  = aws.shared
+  secret_id = "/devops/notifications/slack/security"
 }
