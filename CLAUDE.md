@@ -468,6 +468,8 @@ source = "github.com/binbashar/tofu-aws-tfstate-backend.git?ref=v1.0.29"
 - CI job "Test and Lint" runs `make pre-commit` → `pre-commit run --all-files`
 - Includes the `tofu-fmt` hook, which runs native `tofu fmt` (OpenTofu on PATH, as in CI) on the
   changed `.tf`/`.tfvars` files — run `leverage tofu format` (already recursive) before pushing
+- `actions-pinned-by-sha` hook fails on any third-party `uses:` not pinned to a full commit SHA —
+  write `owner/action@<sha> # vX.Y.Z`; Renovate (`helpers:pinGitHubActionDigests`) keeps the pins current
 - `pretty-format-json` hook sorts keys alphabetically and autofixes — ensure JSON files have sorted keys before pushing
 - **Infracost** workflow posts the cost change of the **active layers a PR affects** (CLI v2, `diff@v5`); a PR touching no active layer skips with a notice. Runbook: `docs/infracost/README.md`
 - Slack notifications on pipeline success/failure
