@@ -54,7 +54,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.12'
+          python-version: '3.15'
 
       # Evidence from the PR's plan run: data only, never executed. A failed
       # download leaves the evidence missing, which keeps the status pending.
