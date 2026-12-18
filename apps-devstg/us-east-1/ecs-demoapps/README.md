@@ -99,7 +99,7 @@ ecs-demoapps/
 - `ecs_deployment_type` - Deployment strategy selection
 
 This design allows:
-- ✅ Easy customization via `.tfvars` files or Terraform Cloud/Atlantis
+- ✅ Easy customization via `.tfvars` files
 - ✅ Clear separation between infrastructure code and configuration
 - ✅ Reusable patterns across environments
 

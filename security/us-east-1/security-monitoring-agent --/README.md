@@ -2,7 +2,7 @@
 
 > **Status: Documentation-only reference layer.** This directory intentionally
 > contains **no `.tf` files**. The trailing space-plus-`--` suffix marks it as a disabled
-> layer, so Atlantis autodiscover and `leverage tofu` never try to plan or apply
+> layer, so CI layer discovery and `leverage tofu` never try to plan or apply
 > it. It exists to document a posture decision and to answer
 > [issue #541 — *Review our implementation of the AWS security monitoring
 > services*](https://github.com/binbashar/le-tf-infra-aws/issues/541).

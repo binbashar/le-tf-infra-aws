@@ -121,9 +121,9 @@ Maintainers read the AI + CI findings on the PR, then:
 2. **Plan & apply infrastructure changes — infra PRs only.** Run
    `leverage tofu plan` from the affected layer directory and share the output
    on the PR for reviewer visibility *before* approval, then run
-   `leverage tofu apply` *after* approval. Atlantis is **deprecated** in this
-   repo, so apply is a manual operation performed by the maintainer per layer
-   (`{account}/{region}/{layer}/`). Docs-only PRs (like this one) have nothing
+   `leverage tofu apply` *after* approval. Apply is a maintainer operation, per
+   layer (`{account}/{region}/{layer}/`): `/tofu apply` on layers onboarded to CI
+   apply ([docs](../tofu-plan-apply/tofu-apply.md)), otherwise by hand. Docs-only PRs (like this one) have nothing
    to plan or apply — skip straight to merge.
 3. **Merge to `master`**. Release notes are auto-drafted by
    [`release-drafter.yml`](../../.github/release-drafter.yml).

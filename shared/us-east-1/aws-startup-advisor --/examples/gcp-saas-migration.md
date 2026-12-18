@@ -168,7 +168,7 @@ deployable layer means refactoring to repo conventions:
 | hardcoded region/name locals | `common-variables.tf` symlink + `config/*.tfvars` hierarchy |
 | raw `hashicorp/aws` resources | **Binbash/Leverage modules** where one exists (VPC, RDS, etc.) |
 | no state wiring | S3 backend + DynamoDB lock; remote-state data sources for cross-layer refs |
-| no cost/CI wiring | add `infracost.yml` entry; add `atlantis.yaml` project if deployed |
+| no cost/CI wiring | onboard the layer to the OpenTofu plan CI allowlist if deployed |
 | lives in a scratch dir | land in `apps-prd/us-east-1/<layer>` (or the right account/region) |
 
 Then follow the normal flow: `leverage tofu init` → `plan` → **redacted plan to a PR** (see

@@ -12,9 +12,9 @@ migration, Activate credits, prompt/agent library), plus a worked migration writ
 
 This directory is **prose, not a deployable layer**:
 
-- The trailing ` --` suffix disables it for Atlantis autodiscover and `leverage tofu`.
+- The trailing ` --` suffix disables it for CI layer discovery and `leverage tofu`.
 - It contains **no `.tf` files** — nothing to plan, apply, or lint as HCL.
-- There is no backend, remote state, `infracost.yml` entry, or `atlantis.yaml` project.
+- There is no backend, remote state, or CI plan wiring.
 
 ## Gotchas
 
@@ -22,7 +22,7 @@ This directory is **prose, not a deployable layer**:
   that the plugin *generates* Terraform on demand — a frozen copy would go stale and invite
   review noise (see PR #1116 history). Illustrative snippets belong inline in the markdown,
   kept tiny.
-- **Never rename away the ` --` suffix.** It's what excludes the dir from Atlantis/leverage.
+- **Never rename away the ` --` suffix.** It's what excludes the dir from CI layer discovery and leverage.
 - **Plugin is advisory.** It never authenticates or mutates state. Don't wire it into SSO,
   backend, or CI.
 - **`.migration/` is plugin scratch.** If you actually run `migration-to-aws`, it writes
