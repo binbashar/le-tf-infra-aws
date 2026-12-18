@@ -94,7 +94,6 @@ module "iam_assumable_role_grafana" {
 
 locals {
   velero_eks_cluster_oidc_issuer_urls = [
-    try(replace(data.terraform_remote_state.cluster-eks.outputs.cluster_oidc_issuer_url, "https://", ""), null),
     try(replace(data.terraform_remote_state.cluster-eks-demoapps.outputs.cluster_oidc_issuer_url, "https://", ""), null),
   ]
 
