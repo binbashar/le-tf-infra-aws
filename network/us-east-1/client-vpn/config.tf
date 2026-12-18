@@ -13,7 +13,7 @@ provider "aws" {
 provider "aws" {
   alias   = "management"
   region  = var.region
-  profile = "${var.project}-root-administrator"
+  profile = "${var.project}-management-administrator"
 }
 
 #=============================#
