@@ -35,16 +35,3 @@ provider "registry.opentofu.org/hashicorp/random" {
     "zh:fe3359f733f3ab518c6f85f3a9cd89322a7143463263f30321de0973a52d4ad8",
   ]
 }
-
-provider "registry.opentofu.org/hashicorp/vault" {
-  version     = "2.18.0"
-  constraints = "~> 2.18.0"
-  hashes = [
-    "h1:u+o59DS3If9CVwet9xNgtWtbWBifNfEHOUAZ2p802ng=",
-    "zh:559ab4026de703c060f31232402a267ba584c594ff049ec5c7dd7d2207a93ff7",
-    "zh:a8060acab02fe3aa95ceac8fb55c2eeb60652e8597cad636368641cb11b3b221",
-    "zh:deb8e4c12fe2c2f96471310965e0a15a61b4e4fe18e3f70aeb0e1807a13d79fd",
-    "zh:ec7e28d56a772450605c9ff41a08611cd494e01348f0a96bb60e6c8f19c7e2b4",
-    "zh:f5b73f3fd6820c7ab0da67874b3a2c70e00341540c20ec85349ed08474b58bd3",
-  ]
-}

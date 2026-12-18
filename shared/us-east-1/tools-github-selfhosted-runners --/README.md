@@ -13,6 +13,18 @@
 In a nutshell you need to create a Github App, with the right permissions, and get the app id, client id, client secret and app key. Please follow the instructions here:
 https://github.com/philips-labs/terraform-aws-github-runner#setup-github-app-part-1
 
+Then store those credentials in AWS Secrets Manager, in this account and region, as a JSON secret named `/devops/shared/github-selfhosted-runners`. The layer reads it with `aws_secretsmanager_secret_version`:
+```json
+{
+  "github_app_key_base64": "<base64-encoded private key>",
+  "github_app_id": "<app id>",
+  "github_app_client_id": "<client id>",
+  "github_app_client_secret": "<client secret>",
+  "github_app_webhook_secret": "<webhook secret>"
+}
+```
+You can manage the secret from `shared/us-east-1/secrets-manager`, like the other `/devops/...` secrets.
+
 ### Set up Terraform
 1. The runners will need access to the Internet for downloading tools and most likely the workflows you run will need to download stuff too. If the runners are created in private subnets, they will need to enable the NAT gateway first.
 
