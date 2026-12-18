@@ -8,16 +8,11 @@ on:
         required: true
         type: string
         default: '3.7.2'
-      iac_platform:
-        description: 'IaC platform name (terraform, tofu)'
-        required: true
-        type: string
-        default: 'terraform'
       iac_version:
-        description: 'IaC version'
+        description: 'OpenTofu version'
         required: true
         type: string
-        default: '1.6.0'
+        default: '1.13.2'
       aws_profile:
         description: 'AWS profile for localstack'
         required: true
@@ -55,8 +50,6 @@ on:
 jobs:
   testing:
     runs-on: ubuntu-latest
-    env:
-      TF_CMD: ${{ inputs.iac_platform }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check tests folder
@@ -68,11 +61,7 @@ jobs:
           else
             echo "hasTests=false" >> $GITHUB_OUTPUT
           fi
-      - if: ${{ steps.check-tests.outputs.hasTests == 'true' && inputs.iac_platform == 'terraform' }}
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
-        with:
-          terraform_version: ${{ inputs.iac_version }}
-      - if: ${{ steps.check-tests.outputs.hasTests == 'true' && inputs.iac_platform == 'tofu' }}
+      - if: ${{ steps.check-tests.outputs.hasTests == 'true' }}
         uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1
         with:
           tofu_version: ${{ inputs.iac_version }}
@@ -104,16 +93,9 @@ jobs:
           done
           docker logs localstack
           exit 1
-      - name: Install LocalStack wrapper for platform
+      - name: Install the OpenTofu LocalStack wrapper
         if: steps.check-tests.outputs.hasTests == 'true'
-        run: |
-          if [ "${{ inputs.iac_platform }}" = "tofu" ]; then
-            echo "Installing opentofu-local for OpenTofu..."
-            pip install opentofu-local
-          else
-            echo "Installing terraform-local for Terraform..."
-            pip install terraform-local
-          fi
+        run: pip install opentofu-local
       - name: Create S3 Backend Bucket for Testing
         if: ${{ inputs.required_state_file && steps.check-tests.outputs.hasTests == 'true' }}
         run: |
@@ -333,7 +315,9 @@ jobs:
         # tests keep state in memory, so skip the backend: opentofu-local does not
         # override the partial `backend "s3" {}` and tofu would prompt for a bucket.
         # -input=false turns any future prompt into a failure instead of a hang.
-        run: tflocal init -upgrade -backend=false -input=false
+        # -lockfile=readonly installs exactly the providers and hashes committed in
+        # .terraform.lock.hcl and fails instead of resolving or rewriting them.
+        run: tflocal init -lockfile=readonly -backend=false -input=false
       - name: Run Test with LocalStack wrapper
         if: steps.check-tests.outputs.hasTests == 'true'
         working-directory: ${{ inputs.working_directory }}
@@ -349,7 +333,7 @@ jobs:
           cp ../../../config/common.tfvars.example ../../../config/common.tfvars
 
           echo "=== Starting Test Execution ==="
-          echo "Platform: ${{ inputs.iac_platform }}"
+          echo "OpenTofu: ${{ inputs.iac_version }}"
           echo "Working Directory: ${{ inputs.working_directory }}"
           echo "AWS Region: ${{ inputs.aws_region }}"
 
@@ -363,12 +347,7 @@ jobs:
 
           # First attempt with comprehensive logging
           echo "=== Test Attempt 1 (Comprehensive Logging) ==="
-          test_cmd=""
-          if [ "${{ inputs.iac_platform }}" = "tofu" ]; then
-            test_cmd="tflocal test -var-file=../../../config/common.tfvars -var-file=../../config/account.tfvars -var-file=../../config/backend.tfvars"
-          else
-            test_cmd="tflocal test -var-file=../../../config/common.tfvars -var-file=../../config/account.tfvars -var-file=../../config/backend.tfvars"
-          fi
+          test_cmd="tflocal test -var-file=../../../config/common.tfvars -var-file=../../config/account.tfvars -var-file=../../config/backend.tfvars"
 
           echo "Executing: $test_cmd"
           echo "Capturing all output to: test-attempt-1.log and test-attempt-1-stderr.log"
@@ -505,7 +484,7 @@ jobs:
         if: failure() && steps.check-tests.outputs.hasTests == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: comprehensive-logs-${{ inputs.iac_platform }}-${{ github.run_number }}
+          name: comprehensive-logs-tofu-${{ github.run_number }}
           path: |
             ${{ inputs.working_directory }}/test-attempt-1.log
             ${{ inputs.working_directory }}/test-attempt-1-stderr.log
