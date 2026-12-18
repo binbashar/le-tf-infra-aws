@@ -79,28 +79,6 @@ data "terraform_remote_state" "vpc-apps-devstg" {
   }
 }
 
-data "terraform_remote_state" "vpc-apps-devstg-eks" {
-  backend = "s3"
-
-  config = {
-    region  = var.region
-    profile = "${var.project}-apps-devstg-devops"
-    bucket  = "${var.project}-apps-devstg-terraform-backend"
-    key     = "apps-devstg/k8s-eks/network/terraform.tfstate"
-  }
-}
-
-data "terraform_remote_state" "dns-apps-devstg-eks-v117" {
-  backend = "s3"
-
-  config = {
-    region  = var.region
-    profile = "${var.project}-apps-devstg-devops"
-    bucket  = "${var.project}-apps-devstg-terraform-backend"
-    key     = "apps-devstg/k8s-eks-v1.17/network/terraform.tfstate"
-  }
-}
-
 data "terraform_remote_state" "vpc-apps-devstg-eks-demoapps" {
   backend = "s3"
 
@@ -109,30 +87,6 @@ data "terraform_remote_state" "vpc-apps-devstg-eks-demoapps" {
     profile = "${var.project}-apps-devstg-devops"
     bucket  = "${var.project}-apps-devstg-terraform-backend"
     key     = "apps-devstg/k8s-eks-demoapps/network/terraform.tfstate"
-  }
-}
-
-
-
-data "terraform_remote_state" "vpc-apps-devstg-eks-dr" {
-  backend = "s3"
-
-  config = {
-    region  = var.region
-    profile = "${var.project}-apps-devstg-devops"
-    bucket  = "${var.project}-apps-devstg-terraform-backend"
-    key     = "apps-devstg/k8s-eks-dr/network/terraform.tfstate"
-  }
-}
-
-data "terraform_remote_state" "vpc-apps-devstg-certificates" {
-  backend = "s3"
-
-  config = {
-    region  = var.region
-    profile = "${var.project}-apps-devstg-devops"
-    bucket  = "${var.project}-apps-devstg-terraform-backend"
-    key     = "apps-devstg/certificates/terraform.tfstate"
   }
 }
 
