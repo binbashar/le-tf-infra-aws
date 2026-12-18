@@ -133,7 +133,7 @@ time a stage's `access_log_settings` targets it — no resource policy of ours t
 collide with. `apps-devstg/us-east-1/tools-apigw-apps-proxy --` uses the same shape
 (`default_stage_access_log_destination_arn` pointed at a plain `aws_cloudwatch_log_group`,
 no resource policy), but that layer's trailing ` --` marks it disabled and excluded from
-deployment and Atlantis autodiscover, so it has never actually been applied. It is a code
+deployment and CI layer discovery, so it has never actually been applied. It is a code
 reference for the mechanism, not a working precedent.
 
 The `format` map is still worth double-checking on a first apply: a misspelled `$context`

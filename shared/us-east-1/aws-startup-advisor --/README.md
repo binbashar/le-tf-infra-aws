@@ -2,7 +2,7 @@
 
 > **Status: Documentation-only reference layer.** This directory intentionally
 > contains **no `.tf` files** — it is prose, not infrastructure. The trailing
-> space-plus-`--` suffix marks it as a disabled layer, so Atlantis autodiscover and
+> space-plus-`--` suffix marks it as a disabled layer, so CI layer discovery and
 > `leverage tofu` never try to plan or apply it. It documents **how to use the
 > [AWS Startup Advisor](https://aws.amazon.com/startups/) Claude Code plugin** inside
 > this repository, across a few representative use cases.
@@ -26,7 +26,7 @@ that Claude auto-invokes when the conversation matches — no slash command requ
 
 These are **advisory / code-generation** capabilities. The plugin produces guidance,
 Terraform, migration runbooks, and cost estimates — it does **not** touch AWS accounts or
-state. Nothing here is wired into Atlantis, remote state, or SSO.
+state. Nothing here is wired into CI, remote state, or SSO.
 
 ### How it fits the Leverage workflow
 
@@ -49,7 +49,7 @@ Anything the plugin generates (raw Terraform, scaffolds) is a **starting point**
 drop-in Leverage code. Before it becomes a real layer it must be refactored to repo
 conventions — `config.tf` backend + providers, symlinked `common-variables.tf`,
 `local.tags`, remote-state data sources, Leverage modules over raw resources, and
-`infracost.yml` / `atlantis.yaml` wiring.
+CI wiring.
 
 ---
 

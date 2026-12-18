@@ -136,9 +136,9 @@ inspect them before running and use mocks for ordinary local regression coverage
 - The [version-support workflow](../../.github/workflows/version-support.yml)
   runs Python tests before its AWS phase. Forks without secrets skip the AWS
   phase; its successful job status does not prove version support was checked.
-- `atlantis.yaml` remains in the tree, but the [SDLC runbook](README.md) describes
-  Atlantis as deprecated and applies as maintainer operations. Do not infer an
-  active deployment service or trigger it from the presence of that file.
+- Atlantis is gone: plans run in the
+  [OpenTofu plan workflow](../tofu-plan-apply/tofu-plan.md) and applies are
+  maintainer operations (`/tofu apply` on onboarded layers, otherwise by hand).
 - Backend keys are explicit and need not match the filesystem's region path.
   Preserve existing keys; moving code alone is not a state migration.
 - On Apple Silicon, investigate native executable/provider architecture if an

@@ -14,6 +14,15 @@ IAM Identity Center IDs are redacted too: they are not account IDs, but they
 identify this organization's instance (`ssoins-`/`ins-`), identity store (`d-`),
 applications (`apl-`) and permission sets (`ps-`), and an sso plan is full of them.
 
+Route53 hosted zone IDs are matched wherever they appear, not only alone in
+quotes: a zone's `id` and `arn` carry them as `/hostedzone/Z...` and
+`hostedzone/Z...`, and every `aws_route53_record` id starts with one
+(`Z..._name_TYPE`). A zone ID is `Z` plus uppercase alphanumerics with at least
+one digit; requiring the digit keeps uppercase words like `ZONE_ID` out.
+
+UUIDs are matched in either case: AWS returns some, such as secret version
+IDs, in uppercase.
+
 Pattern matching alone is not enough. Route53 zone IDs, ACM validation tokens
 and PGP/password blobs have no distinctive shape, so they are also redacted by
 the attribute name that carries them.
@@ -39,9 +48,16 @@ IDENTITY_STORE_ID = _START + r"d-[0-9a-f]{10}" + _END
 SSO_APPLICATION_ID = _START + r"apl-[A-Za-z0-9]{16}" + _END
 SSO_PERMISSION_SET_ID = _START + r"ps-[A-Za-z0-9./-]{16}" + _END
 
+# Either case -- see module docstring.
+UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+
+# Route53 hosted zone ID, wherever it appears -- see module docstring. "_" may
+# follow it (record IDs), so the end excludes only alphanumerics.
+ZONE_ID = r"(?<![A-Za-z0-9])Z(?=[A-Z0-9]*[0-9])[A-Z0-9]{9,31}(?![A-Za-z0-9])"
+
 SUBSTITUTIONS: list[tuple[str, str]] = [
     # UUIDs first -- see module docstring.
-    (r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "<UUID>"),
+    (UUID, "<UUID>"),
     (r"\b\d{12}\b", "<ACCOUNT_NAME_ACCOUNT_ID>"),
     # IAM Identity Center -- see module docstring.
     (SSO_INSTANCE_ID, "<SSO_INSTANCE_ID>"),
@@ -49,7 +65,7 @@ SUBSTITUTIONS: list[tuple[str, str]] = [
     (SSO_APPLICATION_ID, "<SSO_APPLICATION_ID>"),
     (SSO_PERMISSION_SET_ID, "<SSO_PERMISSION_SET_ID>"),
     (r"(AKIA|ASIA)[A-Z0-9]{16}", "***"),
-    (r'"Z[A-Z0-9]{10,}"', '"<ZONE_ID>"'),
+    (ZONE_ID, "<ZONE_ID>"),
     # by attribute name, for values with no recognisable shape
     (r'(zone_id|hosted_zone_id)(\s*)= "[^"]*"', r'\1\2= "<ZONE_ID>"'),
     (r'(pgp_key|encrypted_secret|encrypted_password|password)(\s*)= "[^"]*"', r'\1\2= "***"'),
@@ -61,9 +77,7 @@ LEAK_SCAN = re.compile(
     r"|arn:aws:iam::\d"
     r"|AKIA|ASIA"
     r"|-----BEGIN"
-    r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-    r'|"Z[A-Z0-9]{10,}"'
-    + "|" + "|".join([SSO_INSTANCE_ID, IDENTITY_STORE_ID, SSO_APPLICATION_ID, SSO_PERMISSION_SET_ID])
+    + "|" + "|".join([UUID, ZONE_ID, SSO_INSTANCE_ID, IDENTITY_STORE_ID, SSO_APPLICATION_ID, SSO_PERMISSION_SET_ID])
 )
 
 
