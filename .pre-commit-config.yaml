@@ -36,6 +36,15 @@ repos:
       # OpenTofu's own formatter, the binary the repo runs everywhere else
       # (`leverage tofu format` calls the same command). It rewrites the files
       # it is given; pre-commit then fails the run because files changed.
+      # A tag can be moved to new code by whoever controls the action's repo; a
+      # commit SHA cannot. Fails on any third-party `uses:` not pinned to a full
+      # SHA (local `./` actions and `docker://` images are exempt). Renovate's
+      # helpers:pinGitHubActionDigests keeps the pins current.
+      - id: actions-pinned-by-sha
+        name: GitHub Actions pinned to a commit SHA
+        entry: '^\s*(-\s*)?uses:\s*["'']?(?!\./)(?!docker://)[^\s@"'']+@(?![0-9a-f]{40}\b)'
+        language: pygrep
+        files: ^\.github/.*\.ya?ml$
       - id: tofu-fmt
         name: OpenTofu fmt
         entry: tofu fmt

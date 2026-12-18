@@ -20,7 +20,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.ref_name }}
           # Full history so the lint step can diff this branch against origin/master.
@@ -105,7 +105,7 @@ jobs:
           fi
 
       - name: Notify slack failure workflow run
-        uses: slackapi/slack-github-action@v2.0.0
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
         if: failure() && steps.slack.outputs.available == 'true'
         with:
           webhook: ${{ secrets.SLACK_DIRECT_WEBHOOK }}
@@ -142,7 +142,7 @@ jobs:
             }
 
       - name: Notify slack succeed workflow run
-        uses: slackapi/slack-github-action@v2.0.0
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
         if: success() && steps.slack.outputs.available == 'true'
         with:
           webhook: ${{ secrets.SLACK_DIRECT_WEBHOOK }}
