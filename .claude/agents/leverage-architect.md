@@ -60,7 +60,7 @@ mcp__plugin_context7_context7__resolve-library-id(
 ### Security Scanning
 ```bash
 uvx checkov -d .          # run from the layer directory
-make pre-commit           # repo-wide hooks (terraform_fmt, JSON, private keys)
+make pre-commit           # repo-wide hooks (tofu-fmt, JSON, private keys)
 ```
 
 ### AWS Documentation
