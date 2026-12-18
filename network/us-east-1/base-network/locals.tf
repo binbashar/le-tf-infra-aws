@@ -58,14 +58,6 @@ locals {
         cidr_block  = "${data.terraform_remote_state.tools-vpn-server.outputs.instance_private_ip}/32"
       },
       {
-        rule_number = 910 # vault hvn vpc
-        rule_action = "allow"
-        from_port   = 0
-        to_port     = 65535
-        protocol    = "all"
-        cidr_block  = var.vpc_vault_hvn_cird
-      },
-      {
         rule_number = 920 # NTP traffic
         rule_action = "allow"
         from_port   = 123

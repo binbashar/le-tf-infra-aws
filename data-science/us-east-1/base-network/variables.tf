@@ -19,24 +19,6 @@ variable "vpc_apps_prd_created" {
   default     = true
 }
 
-variable "vpc_vault_hvn_created" {
-  description = "true if the Hahicorp Vault Cloud HVN account VPC is created for Peering purposes"
-  type        = bool
-  default     = true
-}
-
-variable "vpc_vault_hvn_peering_connection_id" {
-  description = "Hahicorp Vault Cloud HVN VPC peering ID"
-  type        = string
-  default     = "pcx-0109e4ef7e784ee06"
-}
-
-variable "vpc_vault_hvn_cidr" {
-  description = "Hahicorp Vault Cloud HVN VPC CIDR segment"
-  type        = string
-  default     = "172.25.16.0/20"
-}
-
 variable "vpc_enable_nat_gateway" {
   description = "Enable NAT Gateway"
   type        = bool
