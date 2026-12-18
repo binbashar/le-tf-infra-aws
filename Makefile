@@ -95,6 +95,14 @@ prm-tags: ## Check every layer carries the PRM aws-apn-id tag
 prm-tags-test: ## Run the PRM tag guardrail's own tests
 	@uv run --quiet --with pytest pytest ./@bin/scripts/prm_tags/tests/ -q
 
+.PHONY: lock-files
+lock-files: ## Check every active layer commits a .terraform.lock.hcl
+	@python3 @bin/scripts/lock_files/check.py --root .
+
+.PHONY: lock-files-test
+lock-files-test: ## Run the lock file guardrail's own tests
+	@uv run --quiet --with pytest pytest ./@bin/scripts/lock_files/tests/ -q
+
 # The cost-report Lambda bundles only src/, so its tests and preview live
 # beside it in tests/. The tests use fixtures and never reach AWS; the preview
 # queries Cost Explorer for real ($0.02-0.03 per run) and prints instead of posting.
