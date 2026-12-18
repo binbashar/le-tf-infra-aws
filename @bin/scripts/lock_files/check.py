@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 
 LOCK_FILE = ".terraform.lock.hcl"
@@ -69,9 +70,26 @@ def active_layer_dirs(root: str):
         yield rel
 
 
+def tracked_lock_files(root: str) -> set[str] | None:
+    """Lock files in the git index, relative to root; None outside a git work tree.
+
+    The hook runs on the working tree, so an untracked lock next to a staged
+    config.tf would pass on disk and still be left out of the commit. Checking
+    the index catches that at commit time instead of in CI.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", root, "ls-files", "-z", "--", f"*{LOCK_FILE}"],
+            capture_output=True, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {path.decode() for path in out.split(b"\0") if path}
+
+
 def uses_legacy_registry(lock_path: str) -> bool:
     with open(lock_path, encoding="utf-8", errors="ignore") as handle:
-        return any(line.startswith(LEGACY_REGISTRY) for line in handle)
+        return any(line.lstrip().startswith(LEGACY_REGISTRY) for line in handle)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,22 +97,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=".", help="repository root (default: .)")
     args = parser.parse_args(argv)
 
+    tracked = tracked_lock_files(args.root)
     missing, legacy = [], []
     for rel in sorted(active_layer_dirs(args.root)):
         lock = os.path.join(args.root, rel, LOCK_FILE)
-        if not os.path.isfile(lock):
+        in_index = tracked is None or f"{rel}/{LOCK_FILE}" in tracked
+        if not (os.path.isfile(lock) and in_index):
             missing.append(rel)
         elif uses_legacy_registry(lock):
             legacy.append(rel)
 
     if missing:
-        print(f"{len(missing)} active layer(s) without {LOCK_FILE}:\n")
+        print(f"{len(missing)} active layer(s) without a committed {LOCK_FILE}:\n")
         for rel in missing:
             print(f"  {rel}")
         print("\nGenerate it from the layer directory and commit it:")
         print("  tofu init -backend=false")
         print("  tofu providers lock -platform=linux_amd64 -platform=linux_arm64 \\")
-        print("    -platform=darwin_amd64 -platform=darwin_arm64\n")
+        print("    -platform=darwin_amd64 -platform=darwin_arm64")
+        print("  git add .terraform.lock.hcl\n")
 
     if legacy:
         print(f"{len(legacy)} active layer(s) whose {LOCK_FILE} records registry.terraform.io providers:\n")
