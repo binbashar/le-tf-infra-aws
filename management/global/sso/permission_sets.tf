@@ -128,5 +128,19 @@ module "permission_sets" {
       policy_attachments                  = []
       customer_managed_policy_attachments = []
     },
+    #
+    # Only lets its holders assume binbash-* roles in client accounts. Sessions
+    # in the client role are capped at 1 hour anyway (role chaining).
+    #
+    {
+      name                                = "ClientAssessment"
+      description                         = "Provides access to assume the roles clients create for binbash assessments."
+      relay_state                         = local.default_relay_state
+      session_duration                    = local.default_session_duration
+      tags                                = local.tags
+      inline_policy                       = data.aws_iam_policy_document.client_assessment.json
+      policy_attachments                  = []
+      customer_managed_policy_attachments = []
+    },
   ]
 }

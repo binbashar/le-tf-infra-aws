@@ -8,8 +8,8 @@
 # statement only ever applies to AI agents. It denies every AWS API call an
 # agent makes through such a server, reads included, under every permission
 # set that can write: Administrator, FinOps and MarketplaceAIPublisher (as
-# their inline policy) and DevOps, DevOpsPrd, DataScientist, GithubAutomation
-# and MarketplaceBuyer (appended to their policy documents below).
+# their inline policy) and DevOps, DevOpsPrd, DataScientist, GithubAutomation,
+# MarketplaceBuyer and ClientAssessment (appended to their policy documents below).
 # MarketplaceAndPartnerCentral gets the variant after this one, which lets
 # AWS Partner Central's own agents through. ReadOnly and SecurityAuditor are
 # read-only by policy.
@@ -465,5 +465,35 @@ data "aws_iam_policy_document" "marketplaceandpartnercentral" {
       "support:*",
     ]
     resources = ["*"]
+  }
+}
+
+#------------------------------------------------------------------------------
+# Client Assessment
+#------------------------------------------------------------------------------
+# Lets binbash engineers hop into roles that clients create in their own AWS
+# accounts for an assessment (FinOps, infrastructure, ...). The permission set
+# grants nothing else: what the engineer can do once inside is decided by the
+# client's role, and who may assume it is decided by the client's trust policy,
+# which matches our SSO role with
+#   aws:PrincipalArn ArnLike
+#   arn:aws:iam::<apps-devstg>:role/aws-reserved/sso.amazonaws.com/*AWSReservedSSO_ClientAssessment_*
+#
+# REQUIREMENT: this repository is PUBLIC and client engagements are usually
+# under NDA, so client names, account IDs and role ARNs must NEVER be written
+# here. Access is scoped by a naming convention instead: ask the client to name
+# the role "binbash-<something>" (e.g. binbash-readonly-assessment). A role
+# that does not follow the convention needs the client to rename it, not a new
+# ARN in this file.
+data "aws_iam_policy_document" "client_assessment" {
+  # Appends the agent guard defined at the top of this file.
+  override_policy_documents = [data.aws_iam_policy_document.deny_all_via_aws_mcp.json]
+
+  statement {
+    sid = "AssumeClientAssessmentRoles"
+    actions = [
+      "sts:AssumeRole",
+    ]
+    resources = ["arn:aws:iam::*:role/binbash-*"]
   }
 }
